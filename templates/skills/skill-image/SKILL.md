@@ -29,6 +29,7 @@ description: 要发照片时加载（自拍、拍照、生图、朋友圈配图�
 - 除自拍外，景别固定为全身，两张图都写 full body，人物从头到脚完整入镜、不裁切。只有 user 明确要求特写、近一点、只拍脸或拍某个局部时，才改用近景、中景或特写。
 - 其他照片：全身照靠机位和动作体现张力，每张至少满足以下三条中的两条。机位有明显角度或倾斜，取 worm's-eye、high angle、Dutch angle、ultra wide-angle 或 over-the-shoulder；人物处在动作中段而非站定，衣摆与头发在动，写 dynamic pose 或 motion blur；构图不居中，带前景遮挡、强透视或对角线。
 - 全身构图下人物占画面高度不低于约三分之二，并写 detailed face。
+- 两人及以上有肢体接触的画面，景别与镜头按姿势选择，取平视、略俯、略仰、正面、侧面或三分之四侧面；不用正俯视、贴地仰拍、荷兰角、鱼眼、超广角，不强制全身，不写动作中段与运动模糊，不受上两条的全身与张力要求约束。
 - 镜头视角词库包括正俯视 top-down、45 度俯视 high angle、平视 eye-level、仰视 low angle 或 worm's-eye、正面 front、背面 rear、侧面 side 或 profile、过肩 over-the-shoulder、第一人称 first-person POV、荷兰角 Dutch angle、鱼眼 fisheye、超广角 ultra wide-angle、标准 standard、长焦 telephoto。
 - 尺寸比例由画面内容决定：横躺、床戏与多人横排用横版，站姿、自拍与竖构图全身用竖版，正面特写用方版。
 
