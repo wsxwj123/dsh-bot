@@ -35,9 +35,9 @@ description: 要发照片时加载（自拍、拍照、生图、朋友圈配图�
 
 <!-- portable:start -->
 ## 图片内容规则
-- 每轮默认生成两张图，描写同一动作的两个机位：从镜头视角词库取两条不同条目，且不得同属俯、仰、平中的同一类。图A 为第三人称随机机位（景别按「机位、景别与张力」一节）；图B 在user与角色同框互动时用user POV，否则用与图A 完全不同的第三人称机位。提示词分三层。身份层（人物外貌、服装）与情境层（动作、场景、光照、位置关系）两张逐字一致；视角层按机位改写，视角词置于提示词前部并加权，删除该机位看不到的特征，补写该机位能看到的特征，目光朝向按机位确定。背面机位删除目光朝向镜头、表情、瞳色与正面服装细节，补写发型背面、后颈、背部与服装背面
-- 两张图使用不同 seed。人物位置、朝向与姿态轮廓主要由 seed 决定，同 seed 仅改视角词无法改变构图。场景一致性由情境层承担：家具、材质与颜色、光源方向与色温写成具体标签，两张逐字一致
-- user与角色同框互动时画出user完整形象（user形象必须写 `1boy, bishounen, delicate facial features, clear skin, handsome, youthful face, slender body, slim, black hair, center-parted medium hair`；禁止写 `young man` / `man` / `adult` / `muscular` / `mature`，也禁止 `shota` / `child` / `little boy`。身高只能用相对描述 `1.4::noticeably shorter than the woman::`）；无同框互动时画面里只有角色
+- 每轮默认生成三张图，描写同一时刻同一动作：第一张为旁观摄影机视角（第三人称，景别按「机位、景别与张力」一节）；第二张为 user 的第一视角；第三张为你自己的第一视角；后两张按生图说明（image_guide）里「第一视角」一节写。本轮场景中 user 不在场时只出第一张和第三张。提示词分三层。身份层（人物外貌、服装）与情境层（动作、场景、光照、位置关系）各张逐字一致；视角层按机位改写，视角词置于提示词前部并加权，删除该机位看不到的特征，补写该机位能看到的特征，目光朝向按机位确定。背面机位删除目光朝向镜头、表情、瞳色与正面服装细节，补写发型背面、后颈、背部与服装背面
+- 各张使用不同 seed。人物位置、朝向与姿态轮廓主要由 seed 决定，同 seed 仅改视角词无法改变构图。场景一致性由情境层承担：家具、材质与颜色、光源方向与色温写成具体标签，各张逐字一致
+- user与角色同框互动时画出user完整形象（user形象固定词 `boy, young man, handsome, bishounen, delicate facial features, clear skin, clean-shaven, muscular, athletic build, black short messy hair`；user 那一项的 `negative` 写 `child, shota, teen, loli, facial hair, beard, stubble, body hair, chest hair`。身高按人设与角色的相对高低写（如 `taller than the woman`），不加权重。性场景里 user 必须画成成年人，不写 teen、youthful face、明显更矮这类会把人往低龄带的词）；无同框互动时画面里只有角色
 - 每张图的尺寸比例由图片内容决定：横躺/床戏/多人横排 → 横版 1216x832；站姿/自拍/竖构图全身 → 竖版 832x1216；正面特写 → 方版 1024x1024。两张图的比例可以相同或不同
 - 场景人物一致性：随机图↔随机图、POV图↔POV图各自锁视角+景别+人物外貌并复用seed，直到user要求换；随机系列与POV系列各自独立seed；场景变化（换房间/换衣/时间推进）则顺剧情重建视角与seed，人物外貌仍一致；人物外貌标签(发色/瞳色/发型等)每次必写入prompt；禁 petite/small/short 等体型词；生图必须绑定当前剧情场景
 
