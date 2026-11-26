@@ -21,9 +21,11 @@ TEXT = "接口地址里不能有反斜杠、@ 或空白字符"
 def check(monkeypatch):
     """返回 (调预检的函数, 走到内网判定的地址清单)。"""
     reached = []
+    allows = []                     # 每次走到内网判定时带的 allow_private，对齐 reached
 
     def _recorder(raw, allow_private=False, resolve=None):
         reached.append(raw)
+        allows.append(allow_private)
         return raw
     monkeypatch.setattr(provider_model, "_check_base_url", _recorder)
     app = Flask(__name__)
@@ -32,6 +34,7 @@ def check(monkeypatch):
         with app.app_context():
             out = hub_routes._dm_check_base_url(raw)
             return None if out is None else (out[1], out[0].get_json())
+    run.allows = allows
     return run, reached
 
 
@@ -99,3 +102,68 @@ def test_旧系统供应商页共用的那个判定函数没有跟着变():
     """只加在模型页这条路径上：带账号的地址在那个函数里照旧按主机判（不发 DNS）。"""
     url = "https://user:pass@93.184.216.34/v1"
     assert provider_model._check_base_url(url, resolve=lambda _h: []) == url
+
+
+# ---------------------------------------------------------------- 本机放行与逃生门（loopback-base-url）
+
+T = hub_routes._DM_PRIVATE_BASE_URL_TEXT
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8320", "http://localhost", "http://[::1]:8320/v1",
+                                 "HTTPS://LOCALHOST:8443/x", "http://localhost:99999"])
+def test_本机三名_带allow_private为真交给判定(check, url):
+    """本机不是直接放行：仍调同一个判定函数（结构检查在里面），只是开内网门。"""
+    run, reached = check
+    assert run(url) is None
+    assert reached == [url] and run.allows == [True]
+
+
+@pytest.mark.parametrize("url", ["http://192.168.1.10", "http://127.1:8320", "http://localhost.:8320",
+                                 "http://[::ffff:127.0.0.1]:8320", "http://localhost:", "http://x.localhost"])
+def test_非本机字面名_无逃生门时allow_private为假(check, monkeypatch, tmp_path, url):
+    monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    monkeypatch.setenv("HUB_ENV_FILE", str(tmp_path / "absent-hub.env"))
+    run, reached = check
+    assert run(url) is None
+    assert reached == [url] and run.allows == [False]
+
+
+def test_逃生门在hub_env里为1_allow_private为真(check, monkeypatch, tmp_path):
+    env = tmp_path / "hub.env"
+    env.write_text("HUB_ALLOW_PRIVATE_BASE_URL=1\n", encoding="utf-8")
+    monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    monkeypatch.setenv("HUB_ENV_FILE", str(env))
+    run, _ = check
+    assert run("http://192.168.1.10") is None and run.allows == [True]
+
+
+@pytest.mark.parametrize("url", ["http://[::1]x:1", "http://x[::1]:80", "http://[::1]]:80",
+                                 "http://[::1]:80[", "https://192%2E168.1.1/v1", "http://127.0.0.1%3A8320"])
+def test_主机部分含百分号或方括号写法不对_不走到判定(check, url):
+    run, reached = check
+    code, body = run(url)
+    assert code == 400 and body["error"] == "bad_url" and body["text"] != T
+    assert reached == []
+
+
+def test_内网拒绝换成新文案_结构原因透传原文(monkeypatch):
+    app = Flask(__name__)
+
+    def private(raw, allow_private=False, resolve=None):
+        raise provider_model.HubError(400, "bad_base_url_private", provider_model._PRIVATE_BASE_URL_TEXT)
+
+    def structural(raw, allow_private=False, resolve=None):
+        raise provider_model.HubError(400, "bad_base_url", "X")
+    with app.app_context():
+        monkeypatch.setattr(provider_model, "_check_base_url", private)
+        out = hub_routes._dm_check_base_url("http://192.168.1.10")
+        assert (out[1], out[0].get_json()) == (400, {"ok": False, "error": "bad_url", "text": T})
+        monkeypatch.setattr(provider_model, "_check_base_url", structural)
+        out = hub_routes._dm_check_base_url("http://192.168.1.10")
+        assert (out[1], out[0].get_json()) == (400, {"ok": False, "error": "bad_url", "text": "X"})
+
+
+def test_方括号不配对_不抛异常_交给判定去报(check):
+    run, reached = check
+    assert run("http://[::1") is None
+    assert reached == ["http://[::1"]
