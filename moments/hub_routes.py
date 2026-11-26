@@ -1492,14 +1492,16 @@ def bots_life_refresh_summary(bot_id):
 # 旧系统的 bot 不在这个页面上出现。段内辅助一律 `_dm` 前缀。
 # ======================================================================
 
-import os                                               # noqa: E402  本段自己的依赖
-import re as _dm_re                                     # noqa: E402
+import re as _dm_re                                     # noqa: E402  本段自己的依赖
+
+from urllib.parse import urlsplit                       # noqa: E402
 
 import config_loader                                   # noqa: E402
 import gateway_client                                   # noqa: E402
 from werkzeug.routing import BaseConverter              # noqa: E402  空名字段的转换器
 
 from moments import config_sources                      # noqa: E402
+from moments import env_file                            # noqa: E402  逃生门读法（先进程环境、后 hub.env）
 
 # 这两条都是**整串匹配**（结尾 `\Z`，INTERFACE-新系统bot运维 §0 第 6 条）：`$` 会放过末尾
 # 多出来的一个换行，带换行的名字就被原样转发给网关了。字符集是它们各自的规则，
@@ -1507,6 +1509,21 @@ from moments import config_sources                      # noqa: E402
 _DM_BOT_RE = _dm_re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 # §3.9：自建供应商名字规则（同网关 3.1.1）—— 不合规则的请求直接 400 bad_provider
 _DM_PROVIDER_RE = _dm_re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}\Z")
+
+# 本机三主机名（与网关 store.ts isLocalHost 同一集合），对 netloc 整串严格匹配：不分大小写，
+# 后面只许跟 `:` 加 1 到 5 位数字。127.1、localhost.、[::ffff:127.0.0.1]、[::1]x:1 都不算本机，
+# 照旧走内网判定。不用 urlsplit().hostname 比：它会丢掉 `]` 之后、`[` 之前的杂字符。
+_DM_LOCAL_NETLOC_RE = _dm_re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?\Z",
+                                     _dm_re.IGNORECASE)
+# 带方括号的 netloc 只能是「[字面量]」加可选「:端口」。urlsplit 对 `[::1]x:1` 照样拆出
+# 主机 ::1、端口 1，_check_base_url 认不出这是结构错，只会按回环答内网文案。
+_DM_BRACKET_NETLOC_RE = _dm_re.compile(r"\[[^\[\]]*\](?::[0-9]*)?\Z")
+
+# 新页面路径被内网判定拒绝时的文案（接口文件「错误契约」T，逐字）。
+# 旧路径的 provider_model._PRIVATE_BASE_URL_TEXT 原值不动。
+_DM_PRIVATE_BASE_URL_TEXT = (
+    "该地址指向内网，出于安全被拒绝。本机地址（127.0.0.1、localhost、[::1]）可以直接用；"
+    "若你确实在内网自建网关，请在 ~/.claude-tgbot/hub.env 加一行 HUB_ALLOW_PRIVATE_BASE_URL=1 后重试。")
 
 # 契约 2.1：providers 行逐字段透传网关 /v1/model 的项；custom_providers 是它的同值投影，
 # 字段集与旧契约逐字相同（锁定测试按那七个字段逐一比对）。
@@ -1838,15 +1855,41 @@ def _dm_check_base_url(raw):
     ``example.com``，网关认出的是 ``127.0.0.1``，内网判定就被绕过去了。两边拆得出分歧的
     正是这几类字符，所以带着它们的地址一律不进判定。这一格只加在模型页这条路径上，
     旧系统供应商页共用的那个判定函数不动。
+
+    判定顺序（.devflow/loopback-base-url.md）：
+    ① 上面的字符预检；② 主机部分（netloc，此时已没有 ``@``）含 ``%`` 就拒：``192%2E168.1.1``
+    这里认不出是 IP、DNS 又可能经代理拿到 fake-IP 而放行，网关却按 WHATWG 解码成 192.168.1.1；
+    路径和查询里的 ``%`` 不管；③ 带方括号的 netloc 只许「[字面量]:端口」；④ netloc 整串是本机
+    三名（127.0.0.1、localhost、[::1]，可带端口）就放行内网判定，否则看逃生门；⑤ 结构检查与内网
+    判定仍是 ``_check_base_url`` 同一次调用——本机地址只是 ``allow_private=True``，非 http(s)、
+    端口越界这些结构错照样拒。
+    放行本机是用户在 2026-11-26 接受的 SSRF 取舍（见该文件「敏感面」）：持管理台登录的人可以让
+    网关访问本机任意端口；只放三个字面名，域名、127/8 其他地址、内网段都不放。
+    逃生门读 ``env_file.get``：进程环境非空值优先（``0`` 也算），否则读 hub.env，每次现读。
+    旧路径 ``_validated`` 仍只认进程环境，两条路径对 hub.env 这一行反应不同是有意的，别"统一"。
+    被内网判定拒绝时答新文案 ``_DM_PRIVATE_BASE_URL_TEXT``；结构类原因透传 ``e.detail`` 原文。
     """
     if isinstance(raw, str) and any(ch in "\\@" or ch.isspace() or ord(ch) < 0x20
                                     or ord(ch) == 0x7f for ch in raw):
         return _dm_bad(400, "bad_url", "接口地址里不能有反斜杠、@ 或空白字符")
+    netloc = ""
+    if isinstance(raw, str):
+        try:
+            netloc = urlsplit(raw).netloc
+        except ValueError:          # 方括号不配对等：留给 _check_base_url 报结构原因
+            netloc = ""
+    if "%" in netloc:
+        return _dm_bad(400, "bad_url", "接口地址的主机名里不能有 % 转义")
+    if "[" in netloc and not _DM_BRACKET_NETLOC_RE.match(netloc):
+        return _dm_bad(400, "bad_url", "base_url 不是合法 URL（端口或 IPv6 括号有误）")
+    # 本机时短路，不读 hub.env
+    allow = bool(_DM_LOCAL_NETLOC_RE.match(netloc)) \
+        or env_file.get("HUB_ALLOW_PRIVATE_BASE_URL") == "1"
     try:
-        provider_model._check_base_url(
-            raw, allow_private=os.environ.get("HUB_ALLOW_PRIVATE_BASE_URL") == "1")
+        provider_model._check_base_url(raw, allow_private=allow)
     except provider_model.HubError as e:
-        return _dm_bad(400, "bad_url", e.detail)
+        text = _DM_PRIVATE_BASE_URL_TEXT if e.error == "bad_base_url_private" else e.detail
+        return _dm_bad(400, "bad_url", text)
     return None
 
 
@@ -1856,7 +1899,8 @@ def dsh_model_provider_save():
     """契约 2.2：添加 / 编辑一个自建供应商，转发网关 POST /v1/provider/save。
 
     请求体原样转发（校验顺序全在网关 3.2 那一段）；管理台只拦它自己能判的三件事：
-    mode 的词表、名字的形状、地址的内网判定（第 3 件与老路径同一把尺子、同一个逃生门）。
+    mode 的词表、名字的形状、地址的内网判定（第 3 件复用老路径的尺子，另放行本机三名，
+    逃生门也认 hub.env，见 ``_dm_check_base_url``）。
     密钥全程只在内存里过一遍，不落盘、不记日志、不回显。
     """
     body = _require_json_object(request.get_json(silent=True))
