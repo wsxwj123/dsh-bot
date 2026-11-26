@@ -131,44 +131,148 @@ def _forwarded():
     return [call for call in _FakeGateway.calls if call[1] == "/v1/provider/save"]
 
 
-def test_保存供应商_内网地址在管理台侧就被拒且不转发给网关(gateway, monkeypatch):
-    """新页面这条保存路径必须与老路径（POST /hub/api/provider）同一把 SSRF 尺子。
+_T = ("该地址指向内网，出于安全被拒绝。本机地址（127.0.0.1、localhost、[::1]）可以直接用；"
+      "若你确实在内网自建网关，请在 ~/.claude-tgbot/hub.env 加一行 HUB_ALLOW_PRIVATE_BASE_URL=1 后重试。")
+_LAN = "http://192.168.1.10:8000/v1"
 
-    老路径走 provider_model._check_base_url，内网、回环、链路本地、保留网段一律拒。
-    这里钉住审计实测的两条（127.0.0.1 的任意端口、169.254.169.254）加几个同类。
-    被拒就不能转发：转发就等于让持密钥的网关去打内网。
+
+def _no_dns(host):
+    raise AssertionError("不该为 %r 发 DNS" % host)
+
+
+def _hub_env(tmp_path, monkeypatch, line=None):
+    """hub.env 指到本用例 tmp_path 下的临时文件（不读机主真实配置）；line 为 None 时不建文件。"""
+    path = tmp_path / "unit-hub.env"
+    monkeypatch.setenv("HUB_ENV_FILE", str(path))
+    if line is not None:
+        path.write_text(line + "\n", encoding="utf-8")
+    return path
+
+
+def test_保存供应商_内网地址在管理台侧就被拒且不转发给网关(gateway, monkeypatch, tmp_path):
+    """新页面这条保存路径复用老路径（POST /hub/api/provider）的 SSRF 尺子，本机三名之外照拒。
+
+    老路径走 provider_model._check_base_url，内网、回环、链路本地、保留网段一律拒；新路径只多放行
+    127.0.0.1、localhost、[::1] 三个字面名。这里钉住 169.254.169.254 与 127/8 里白名单之外的回环。
+    被拒就不能转发：转发就等于让持密钥的网关去打内网。答复是固定文案 T。
     """
     from moments import provider_model
     monkeypatch.setattr(provider_model, "resolve_host", lambda host: [])   # 单测不联网
     monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    _hub_env(tmp_path, monkeypatch)
     c = _hub_client()
-    for url in ("http://127.0.0.1:8317/v1", "https://169.254.169.254/latest/meta-data",
-                "http://10.1.2.3/v1", "http://192.168.0.1/v1", "http://[::1]/v1",
-                "http://198.18.0.1/v1"):
+    for url in ("https://169.254.169.254/latest/meta-data", "http://10.1.2.3/v1",
+                "http://192.168.0.1/v1", "http://198.18.0.1/v1", "http://127.0.0.2:8320",
+                "http://0.0.0.0:8320", "http://[::ffff:127.0.0.1]:8320"):
         r = c.post(_SAVE_PROVIDER, json=_save_body(url))
         assert r.status_code == 400, "%s 应被拒，实得 %s" % (url, r.status_code)
         j = r.get_json()
-        assert j["ok"] is False and j["error"] == "bad_url", "%s 实得 %s" % (url, j)
-        assert j["text"], "%s 的正文要有原因，实得 %s" % (url, j)
+        assert j == {"ok": False, "error": "bad_url", "text": _T}, "%s 实得 %s" % (url, j)
     assert _forwarded() == [], "被拒的地址一个都不该转发给网关"
 
 
-def test_保存供应商_公网地址放行_转发给网关(gateway, monkeypatch):
+@pytest.mark.parametrize("url", ["http://127.1:8320", "http://localhost.:8320"])
+def test_保存供应商_本机名的变体写法不算本机_解析到回环照拒(gateway, monkeypatch, tmp_path, url):
+    """只认字面三名：127.1、带点的 localhost. 走 DNS 分支，解析出回环就拒（替身固定解析结果）。"""
+    from moments import provider_model
+    monkeypatch.setattr(provider_model, "resolve_host", lambda host: ["127.0.0.1"])
+    monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    _hub_env(tmp_path, monkeypatch)
+    r = _hub_client().post(_SAVE_PROVIDER, json=_save_body(url))
+    assert (r.status_code, r.get_json()) == (400, {"ok": False, "error": "bad_url", "text": _T})
+    assert _forwarded() == []
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8320", "http://localhost:8320/v1",
+                                 "http://[::1]:8320", "https://127.0.0.1:8443/anthropic",
+                                 "http://LocalHost:8320", "http://127.0.0.1:8320/a%20b"])
+def test_保存供应商_本机三名放行_转发一次且不发DNS(gateway, monkeypatch, tmp_path, url):
+    from moments import provider_model
+    monkeypatch.setattr(provider_model, "resolve_host", _no_dns)
+    monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    _hub_env(tmp_path, monkeypatch)
+    _hub_client().post(_SAVE_PROVIDER, json=_save_body(url))
+    assert len(_forwarded()) == 1, "%s 该转发一次，实得 %s" % (url, _FakeGateway.calls)
+
+
+@pytest.mark.parametrize("url", ["ftp://127.0.0.1:8320", "http://localhost:99999", "http://[::1]x:1"])
+def test_保存供应商_本机地址也要过结构检查_400且不转发(gateway, monkeypatch, tmp_path, url):
+    """本机放行不跳过真实 _check_base_url 的结构检查：非 http(s)、端口越界、方括号后跟杂字符。"""
+    from moments import provider_model
+    monkeypatch.setattr(provider_model, "resolve_host", _no_dns)
+    monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    _hub_env(tmp_path, monkeypatch)
+    r = _hub_client().post(_SAVE_PROVIDER, json=_save_body(url))
+    j = r.get_json()
+    assert r.status_code == 400 and j["error"] == "bad_url", "%s 实得 %s %s" % (url, r.status_code, j)
+    assert j["text"] and j["text"] != _T, "结构错不该答内网文案：%s" % j
+    assert _forwarded() == []
+
+
+def test_保存供应商_主机名含百分号转义_400不转发(gateway, monkeypatch, tmp_path):
+    """192%2E168.1.1 这里认不出是 IP，网关却解码成 192.168.1.1：主机部分有 % 一律拒。"""
+    from moments import provider_model
+    monkeypatch.setattr(provider_model, "resolve_host", _no_dns)
+    monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    _hub_env(tmp_path, monkeypatch, "HUB_ALLOW_PRIVATE_BASE_URL=1")    # 逃生门开着也拒
+    r = _hub_client().post(_SAVE_PROVIDER, json=_save_body("https://192%2E168.1.1/v1"))
+    assert (r.status_code, r.get_json()) == (
+        400, {"ok": False, "error": "bad_url", "text": "接口地址的主机名里不能有 % 转义"})
+    assert _forwarded() == []
+
+
+def test_保存供应商_公网地址放行_转发给网关(gateway, monkeypatch, tmp_path):
     """另一侧：公网地址照旧放行（解析不出按放行处理，这是老尺子的既有口径）。"""
     from moments import provider_model
     monkeypatch.setattr(provider_model, "resolve_host", lambda host: [])
     monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    _hub_env(tmp_path, monkeypatch)
     c = _hub_client()
     c.post(_SAVE_PROVIDER, json=_save_body("https://api.example.com/v1"))
     assert _forwarded(), "公网地址该转发给网关，实得 %s" % _FakeGateway.calls
 
 
-def test_保存供应商_逃生门开着时内网地址放行_转发给网关(gateway, monkeypatch):
-    """HUB_ALLOW_PRIVATE_BASE_URL=1 是老路径的逃生门（真在内网自建网关的用户），新路径同一扇门。"""
+def test_保存供应商_逃生门开着时内网地址放行_转发给网关(gateway, monkeypatch, tmp_path):
+    """HUB_ALLOW_PRIVATE_BASE_URL=1 是逃生门（真在内网自建网关的用户）；进程环境设了就生效。"""
+    _hub_env(tmp_path, monkeypatch)
     monkeypatch.setenv("HUB_ALLOW_PRIVATE_BASE_URL", "1")
     c = _hub_client()
-    c.post(_SAVE_PROVIDER, json=_save_body("http://127.0.0.1:8088/v1"))
+    c.post(_SAVE_PROVIDER, json=_save_body(_LAN))
     assert _forwarded(), "开了逃生门就该转发，实得 %s" % _FakeGateway.calls
+
+
+@pytest.mark.parametrize("env_value, file_line, forwarded", [
+    pytest.param(None, "HUB_ALLOW_PRIVATE_BASE_URL=1", True, id="hub.env=1"),
+    pytest.param(None, "HUB_ALLOW_PRIVATE_BASE_URL=0", False, id="hub.env=0"),
+    pytest.param("0", "HUB_ALLOW_PRIVATE_BASE_URL=1", False, id="进程0压过hub.env1"),
+    pytest.param("", "HUB_ALLOW_PRIVATE_BASE_URL=1", True, id="进程空串回落hub.env1"),
+])
+def test_保存供应商_逃生门读法_进程环境非空优先_其次hub_env(
+        gateway, monkeypatch, tmp_path, env_value, file_line, forwarded):
+    from moments import provider_model
+    monkeypatch.setattr(provider_model, "resolve_host", _no_dns)
+    _hub_env(tmp_path, monkeypatch, file_line)
+    if env_value is None:
+        monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("HUB_ALLOW_PRIVATE_BASE_URL", env_value)
+    r = _hub_client().post(_SAVE_PROVIDER, json=_save_body(_LAN))
+    if forwarded:
+        assert len(_forwarded()) == 1, "实得 %s %s" % (r.status_code, r.get_json())
+    else:
+        assert (r.status_code, r.get_json()) == (400, {"ok": False, "error": "bad_url", "text": _T})
+        assert _forwarded() == []
+
+
+def test_保存供应商_逃生门每次现读_写入hub_env后不重建即生效(gateway, monkeypatch, tmp_path):
+    monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    path = _hub_env(tmp_path, monkeypatch)
+    c = _hub_client()
+    r = c.post(_SAVE_PROVIDER, json=_save_body(_LAN))
+    assert r.status_code == 400 and _forwarded() == []
+    path.write_text("HUB_ALLOW_PRIVATE_BASE_URL=1\n", encoding="utf-8")
+    c.post(_SAVE_PROVIDER, json=_save_body(_LAN))
+    assert len(_forwarded()) == 1, _FakeGateway.calls
 
 
 def test_保存供应商_网关客户端的本地错误翻成写端点JSON形状(gateway, monkeypatch):
