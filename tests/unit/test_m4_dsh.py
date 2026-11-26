@@ -171,14 +171,25 @@ def test_保存供应商_内网地址在管理台侧就被拒且不转发给网�
     assert _forwarded() == [], "被拒的地址一个都不该转发给网关"
 
 
-@pytest.mark.parametrize("url", ["http://127.1:8320", "http://localhost.:8320"])
-def test_保存供应商_本机名的变体写法不算本机_解析到回环照拒(gateway, monkeypatch, tmp_path, url):
-    """只认字面三名：127.1、带点的 localhost. 走 DNS 分支，解析出回环就拒（替身固定解析结果）。"""
+def test_保存供应商_本机名变体localhost点_不算本机_解析到回环照拒(gateway, monkeypatch, tmp_path):
+    """只认字面三名：带点的 localhost. 是域名，走 DNS 分支，解析出回环就拒（替身固定解析结果）。"""
     from moments import provider_model
     monkeypatch.setattr(provider_model, "resolve_host", lambda host: ["127.0.0.1"])
     monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
     _hub_env(tmp_path, monkeypatch)
-    r = _hub_client().post(_SAVE_PROVIDER, json=_save_body(url))
+    r = _hub_client().post(_SAVE_PROVIDER, json=_save_body("http://localhost.:8320"))
+    assert (r.status_code, r.get_json()) == (400, {"ok": False, "error": "bad_url", "text": _T})
+    assert _forwarded() == []
+
+
+def test_保存供应商_本机名变体127点1_不算本机_按WHATWG换算成回环照拒且不发DNS(
+        gateway, monkeypatch, tmp_path):
+    """127.1 不是字面三名；按 WHATWG 规则它就是 127.0.0.1 字面量，不经解析器直接拒。"""
+    from moments import provider_model
+    monkeypatch.setattr(provider_model, "resolve_host", _no_dns)
+    monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
+    _hub_env(tmp_path, monkeypatch)
+    r = _hub_client().post(_SAVE_PROVIDER, json=_save_body("http://127.1:8320"))
     assert (r.status_code, r.get_json()) == (400, {"ok": False, "error": "bad_url", "text": _T})
     assert _forwarded() == []
 
