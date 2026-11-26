@@ -64,6 +64,19 @@ _PRIVATE_BASE_URL_TEXT = (
     "该地址指向内网或本机，出于安全被拒绝。若你确实在内网自建网关，"
     "请在 ~/.claude-tgbot/hub.env 加一行 HUB_ALLOW_PRIVATE_BASE_URL=1 后重启门户。")
 
+# 主机写法类拒绝的固定文案：一律不拼接用户输入（dsh 新页面会把 detail 原样回给页面）。
+_BAD_URL_CHAR_TEXT = "base_url 里不能有反斜杠、空白或控制字符"
+_BAD_HOST_PERCENT_TEXT = "base_url 的主机名里不能有 % 转义"
+_BAD_HOST_EMPTY_LABEL_TEXT = "base_url 的主机名里有空的一段（以点开头或连着两个点）"
+_BAD_IPV4_HOST_TEXT = "base_url 的主机名以数字结尾，会被当成 IPv4 地址，但不是合法的 IPv4 写法"
+_BAD_BRACKET_TEXT = "base_url 的方括号里不是合法 IPv6 字面量"
+
+# WHATWG IPv4 number parser 的字符集。必须显式判定，不能交给 int() / str.isdigit()：
+# int() 收 `+`、`-`、`_`、首尾空白，isdigit() 收 `²` 这类 Unicode 数字，都会与网关的判定分叉。
+_DEC_DIGITS = frozenset("0123456789")
+_OCT_DIGITS = frozenset("01234567")
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
 
 class HubError(Exception):
     """携带机读错误码与状态码的校验失败（§7 错误契约总表）。
@@ -165,6 +178,68 @@ def _as_ip(host):
         return None
 
 
+class _BadIPv4Host(ValueError):
+    """主机名以数字结尾（WHATWG 会按 IPv4 解析），但解析失败。只在本模块内抛、内捕。"""
+
+
+def _ipv4_number(part):
+    """WHATWG IPv4 number parser：返回非负整数，失败返回 None。"""
+    if part == "":
+        return None
+    if part[:2] in ("0x", "0X"):
+        digits, radix, charset = part[2:], 16, _HEX_DIGITS
+    elif len(part) >= 2 and part[0] == "0":
+        digits, radix, charset = part[1:], 8, _OCT_DIGITS
+    else:
+        digits, radix, charset = part, 10, _DEC_DIGITS
+    if digits == "":
+        return 0                            # `0x` 单独成段 = 0
+    if any(ch not in charset for ch in digits):
+        return None
+    if radix == 10 and len(digits) > 10:
+        # ≥10^10 已超过 2^32，任何位置都必然越界；提前判失败也避开 Python 对超长十进制
+        # 字符串的 int 位数上限（3.10.7+ 超 4300 位抛 ValueError），行为不随解释器版本变。
+        return None
+    return int(digits, radix)
+
+
+def _whatwg_ipv4(host):
+    """WHATWG ends-in-a-number + IPv4 parser。
+
+    `host` 须是 ASCII、已小写、无方括号的主机名（`urlsplit().hostname`）。
+    返回 ipaddress.IPv4Address（按 IPv4 解析成功）或 None（不以数字结尾，按域名处理）；
+    以数字结尾但 IPv4 解析失败时抛 _BadIPv4Host。
+    """
+    parts = host.split(".")
+    if parts[-1] == "" and len(parts) > 1:
+        parts.pop()                         # 只去一个末尾空段：`1.2.3.4..` 仍按域名
+    last = parts[-1]
+    ends_in_number = (last != "" and all(ch in _DEC_DIGITS for ch in last)) \
+        or _ipv4_number(last) is not None
+    if not ends_in_number:
+        return None
+    if len(parts) > 4:
+        raise _BadIPv4Host(host)
+    numbers = [_ipv4_number(p) for p in parts]
+    if any(n is None for n in numbers):
+        raise _BadIPv4Host(host)
+    if any(n > 255 for n in numbers[:-1]) or numbers[-1] >= 256 ** (5 - len(numbers)):
+        raise _BadIPv4Host(host)            # 末段可占剩余字节：1 段 <2^32 … 4 段 <256
+    value = numbers[-1]
+    for i, n in enumerate(numbers[:-1]):
+        value += n * 256 ** (3 - i)
+    return ipaddress.IPv4Address(value)
+
+
+def _host_segment(netloc):
+    """netloc 里的主机段：去掉 userinfo 与端口；方括号主机取到 `]` 为止（含方括号）。"""
+    seg = netloc.rpartition("@")[2]
+    if seg.startswith("["):
+        end = seg.find("]")
+        return seg if end < 0 else seg[:end + 1]
+    return seg.partition(":")[0]
+
+
 def _unmap(ip):
     """IPv4-mapped IPv6 取回内层 v4：`::ffff:127.0.0.1` 的 is_loopback 是 False，
     不解映射就等于给内网判定留后门。私有判定与 fake-IP 判定共用同一口径。"""
@@ -186,12 +261,23 @@ def _check_base_url(raw, allow_private=False, resolve=None):
     不拦就等于送一个内网探测器（可打 127.0.0.1:8317/v0/management/*、169.254.169.254）。
     域名只解析一次，承认挡不住 DNS rebinding，挡掉直接利用。
 
-    §12.6 两层，顺序固定：第 1 层 IP 字面量永远全拦（含 198.18.x.x 字面量）；
+    §12.6 两层，顺序固定：第 1 层 IP 字面量永远全拦（含 198.18.x.x 字面量，也含
+    `0x7f.1`、`2130706433`、`192.168.1.1.` 这类按 WHATWG URL 规则会被当成 IPv4 的数字写法）；
     第 2 层域名的 DNS 判定里，fake-IP 段的解析结果不作数（见下方注释）。
+
+    真正发请求的一方（dsh 网关）按 WHATWG URL Standard 拆地址，这里用 urlsplit + ipaddress。
+    两边对同一串理解不一致的写法（反斜杠/控制字符、主机里的 % 转义、空标签、数字结尾主机）
+    在判定之前按结构错误拒掉，逃生门也不放：逃生门只跳过内网判定，不跳过结构检查。
+    顺序（.devflow/whatwg-ipv4-host.md「盲审处理」）：结构字符 → urlsplit/端口/scheme →
+    非 ASCII → `%` → 方括号 → 空标签 → WHATWG IPv4 → 逃生门 → 内网判定。
     """
     url = _text(raw)
     if not url:
         raise HubError(400, "bad_base_url", "base_url 必须是 http(s):// 绝对地址")
+    if any(ch == "\\" or ch <= "\x20" or ch == "\x7f" for ch in url):
+        # WHATWG 把 `\` 当 `/`、会剔除 tab/换行：`https://127.0.0.1\@api.example.com/` 这里认出的
+        # 主机是 api.example.com，网关认出的是 127.0.0.1。带这些字符的地址不进判定。
+        raise HubError(400, "bad_base_url", _BAD_URL_CHAR_TEXT)
     try:
         parts = urlsplit(url)               # 方括号不配对（http://[::1）时它自己抛 ValueError
         host = parts.hostname
@@ -205,13 +291,33 @@ def _check_base_url(raw, allow_private=False, resolve=None):
         # 走「解析不出就放行」，而真正发请求的一方会按 IDNA 把它们换回 127.0.0.1 之类。只收 ASCII 主机名。
         raise HubError(400, "bad_base_url",
                        "base_url 的主机名里不能有全角、中文或看不见的字符；中文域名请先换成 xn-- 开头的写法")
-    if "[" in parts.netloc and _as_ip(host) is None:
+    host_seg = _host_segment(parts.netloc)
+    if "%" in host_seg:
+        # WHATWG 先百分号解码再判 IP：`127.0.0.%31` 网关认成 127.0.0.1，这里认成域名。
+        # 只看主机段，userinfo 里的 `p%40ss` 不受影响。
+        raise HubError(400, "bad_base_url", _BAD_HOST_PERCENT_TEXT)
+    bracketed = host_seg.startswith("[")
+    if bracketed and _as_ip(host) is None:
         # RFC 3986：方括号里只能是 IP 字面量。`[gggg::1]` / `[v1.fe80::a]` 解析不出地址，
         # 落进域名分支就等于"解析不出 → 放行"，成了内网判定的旁路。
-        raise HubError(400, "bad_base_url", "base_url 的方括号里不是合法 IPv6 字面量")
+        raise HubError(400, "bad_base_url", _BAD_BRACKET_TEXT)
+    if not bracketed and ("[" in host_seg or "]" in host_seg):
+        # 方括号只认主机段开头那一种：`ex[::1]ample` 被 urlsplit 取出 ::1，不按方括号主机
+        # 处理就会落进域名分支；userinfo 里的方括号（`[a]@host`）不在主机段，不受影响。
+        raise HubError(400, "bad_base_url", _BAD_BRACKET_TEXT)
+    ipv4 = None
+    if not bracketed:
+        trimmed = host[:-1] if host.endswith(".") else host
+        if "" in trimmed.split("."):
+            # 开头的点、连续两个点：`127.0.0.1..` 在 WHATWG 下是域名，DNS 经 fake-IP 又可能放行。
+            raise HubError(400, "bad_base_url", _BAD_HOST_EMPTY_LABEL_TEXT)
+        try:
+            ipv4 = _whatwg_ipv4(host)
+        except _BadIPv4Host:
+            raise HubError(400, "bad_base_url", _BAD_IPV4_HOST_TEXT)
     if allow_private:                       # 逃生门：真在内网自建网关的用户
         return url
-    literal = _as_ip(host)
+    literal = _as_ip(host) if bracketed else ipv4
     if literal is not None:
         # 第 1 层：IP 字面量永远全拦，**不受 fake-IP 例外影响** —— `http://198.18.0.1/`
         # 照样 400。SSRF 真正要防的是攻击者在框里敲 `http://127.0.0.1:8317/v0/management/*`，
