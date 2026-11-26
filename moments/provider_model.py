@@ -301,6 +301,11 @@ def _check_base_url(raw, allow_private=False, resolve=None):
         # RFC 3986：方括号里只能是 IP 字面量。`[gggg::1]` / `[v1.fe80::a]` 解析不出地址，
         # 落进域名分支就等于"解析不出 → 放行"，成了内网判定的旁路。
         raise HubError(400, "bad_base_url", _BAD_BRACKET_TEXT)
+    if bracketed:
+        after = parts.netloc.rpartition("@")[2][len(host_seg):]
+        if after and not after.startswith(":"):
+            # `]` 之后只能是端口：`[::1]x`、`[::1]]:80` 被 urlsplit 读成 ::1，WHATWG 判整条 URL 非法。
+            raise HubError(400, "bad_base_url", _BAD_BRACKET_TEXT)
     if not bracketed and ("[" in host_seg or "]" in host_seg):
         # 方括号只认主机段开头那一种：`ex[::1]ample` 被 urlsplit 取出 ::1，不按方括号主机
         # 处理就会落进域名分支；userinfo 里的方括号（`[a]@host`）不在主机段，不受影响。
