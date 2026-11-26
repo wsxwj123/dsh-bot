@@ -119,7 +119,9 @@ def test_本机三名_带allow_private为真交给判定(check, url):
 
 
 @pytest.mark.parametrize("url", ["http://192.168.1.10", "http://127.1:8320", "http://localhost.:8320",
-                                 "http://[::ffff:127.0.0.1]:8320", "http://localhost:", "http://x.localhost"])
+                                 "http://[::ffff:127.0.0.1]:8320", "http://localhost:", "http://x.localhost",
+                                 # U+017F 长 s：Unicode 大小写折叠会把它当 s，本机判定只认 ASCII 字面
+                                 "http://localhoſt:8320"])
 def test_非本机字面名_无逃生门时allow_private为假(check, monkeypatch, tmp_path, url):
     monkeypatch.delenv("HUB_ALLOW_PRIVATE_BASE_URL", raising=False)
     monkeypatch.setenv("HUB_ENV_FILE", str(tmp_path / "absent-hub.env"))
