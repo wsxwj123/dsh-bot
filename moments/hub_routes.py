@@ -1513,8 +1513,9 @@ _DM_PROVIDER_RE = _dm_re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}\Z")
 # 本机三主机名（与网关 store.ts isLocalHost 同一集合），对 netloc 整串严格匹配：不分大小写，
 # 后面只许跟 `:` 加 1 到 5 位数字。127.1、localhost.、[::ffff:127.0.0.1]、[::1]x:1 都不算本机，
 # 照旧走内网判定。不用 urlsplit().hostname 比：它会丢掉 `]` 之后、`[` 之前的杂字符。
+# 必须带 ASCII：IGNORECASE 默认做 Unicode 大小写折叠，`localhoſt`（U+017F 长 s）会被当成 localhost。
 _DM_LOCAL_NETLOC_RE = _dm_re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?\Z",
-                                     _dm_re.IGNORECASE)
+                                     _dm_re.IGNORECASE | _dm_re.ASCII)
 # 带方括号的 netloc 只能是「[字面量]」加可选「:端口」。urlsplit 对 `[::1]x:1` 照样拆出
 # 主机 ::1、端口 1，_check_base_url 认不出这是结构错，只会按回环答内网文案。
 _DM_BRACKET_NETLOC_RE = _dm_re.compile(r"\[[^\[\]]*\](?::[0-9]*)?\Z")
