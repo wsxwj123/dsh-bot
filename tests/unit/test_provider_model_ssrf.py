@@ -7,7 +7,8 @@ import pytest
 from conftest import payload, no_dns, dns_to
 from moments.provider_model import HubError, _check_base_url, validate_provider_payload
 from moments.provider_model import (
-    _BAD_HOST_EMPTY_LABEL_TEXT, _BAD_HOST_PERCENT_TEXT, _BAD_IPV4_HOST_TEXT, _BAD_URL_CHAR_TEXT,
+    _BAD_BRACKET_TEXT, _BAD_HOST_EMPTY_LABEL_TEXT, _BAD_HOST_PERCENT_TEXT, _BAD_IPV4_HOST_TEXT,
+    _BAD_URL_CHAR_TEXT,
     _BadIPv4Host, _ipv4_number, _whatwg_ipv4)
 
 
@@ -105,9 +106,22 @@ def test_畸形URL一律bad_base_url而不是冒泡成500(url):
     assert code(url) == "bad_base_url", url
 
 
-def test_多余右括号被urlsplit读成回环_照样拦住():
-    """`http://[::1]]:80/` 不抛异常，hostname 是 ::1 —— 走内网判定这条路拦下。"""
-    assert code("http://[::1]]:80/") == "bad_base_url_private"
+@pytest.mark.parametrize("allow", [False, True])
+def test_多余右括号被urlsplit读成回环_按方括号写法错误拦住(allow):
+    """`http://[::1]]:80/` 不抛异常，hostname 是 ::1；`]` 后不是端口，WHATWG 判非法，逃生门也拒。"""
+    assert code("http://[::1]]:80/", allow_private=allow) == "bad_base_url"
+
+
+@pytest.mark.parametrize("allow", [False, True])
+@pytest.mark.parametrize("url", ["http://[2606:4700::1111]x/", "http://[::1]x/"])
+def test_方括号后跟杂字符_400固定文案_逃生门也拒(url, allow):
+    with pytest.raises(HubError) as ei:
+        _check_base_url(url, allow_private=allow, resolve=_resolver_must_not_run)
+    assert (ei.value.error, ei.value.detail) == ("bad_base_url", _BAD_BRACKET_TEXT), url
+
+
+def test_方括号后跟端口_合法IPv6公网照常放行():
+    assert code("http://[2606:4700::1111]:8443/", resolve=_resolver_must_not_run) == "ok"
 
 
 # ---------------- BUG-14：方括号里只能是 IP 字面量 ----------------
