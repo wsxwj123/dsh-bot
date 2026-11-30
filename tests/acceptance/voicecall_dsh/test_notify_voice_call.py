@@ -127,7 +127,7 @@ def test_请求体校验_不合规422不投_合规边界照投(w, row):
     ("不存在的bot带坏请求体", 422, "invalid", vu.BODY_BAD),
     ("停用", 409, "stopped", vu.STOPPED),
     ("停用的bot带坏请求体", 422, "invalid", vu.TEXT_BAD),
-    ("已迁出且停用", 409, "stopped", vu.STOPPED),
+    ("已迁出且停用", 409, "moved", "这只 bot 已迁到另一种底层，电话记录没有投到这边"),
     ("停用且没有主人聊天号", 409, "stopped", vu.STOPPED),
     ("没有主人聊天号", 500, "internal", vu.NOTIFY_NO_CHAT),
     ("主人聊天号是负数", 500, "internal", vu.NOTIFY_NO_CHAT),
