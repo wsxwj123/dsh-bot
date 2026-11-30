@@ -52,12 +52,15 @@ def test_设了admin_只有全站cookie_hub页面导航302到login(make_client):
     assert r.headers.get("Location", "").endswith("/login")
 
 
-def test_设了admin_只有全站cookie_朋友圈仍可看(make_client):
-    """管理锁只管 /hub 与 /hub/api/*；家人拿全站口令仍能看朋友圈，这是正常路径。"""
+def test_设了admin_只有全站cookie_根路径照旧302到壳_画风页仍可看(make_client):
+    """管理锁只管 /hub 与 /hub/api/*；家人拿全站口令不会被管理锁拦。
+    现行行为（b0821fc）：朋友圈页已迁走，`/` 回 302 跳壳（不是跳登录）。"""
     c, _ = make_client(HUB_ACCESS_PASSWORD=PW, HUB_ADMIN_PASSWORD=ADMIN_PW)
     assert login(c, PW).status_code == 303
     assert _cookie(c, "hub_session"), "全站 cookie 没签发，后面的断言等于空转"
-    assert c.get("/", headers=HTML).status_code == 200
+    r = c.get("/", headers=HTML)
+    assert r.status_code == 302
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments"
     assert c.get("/styles", headers=HTML).status_code == 200
 
 

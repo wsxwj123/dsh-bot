@@ -134,7 +134,8 @@ def test_加bot_botid已存在_409_bot_exists(apif, telegram, existing_bot, port
     pytest.param(65536, id="大于65535"),
     pytest.param(0, id="零"),
     pytest.param(-1, id="负数"),
-    pytest.param("17802", id="字符串"),
+    pytest.param("１７８０２", id="全角数字字符串"),
+    pytest.param("17802abc", id="带字母字符串"),
     pytest.param(17802.0, id="浮点"),
     pytest.param(None, id="null"),
 ])
@@ -182,12 +183,31 @@ def test_加bot_显示名非法_400_bad_field(apif, telegram, configs_dir, chann
     _clean(configs_dir, channels_dir)
 
 
-@pytest.mark.parametrize("chat_id", ["123", 12.5, None, [1]])
+@pytest.mark.parametrize("chat_id", ["１２３", "12a", 12.5, None, [1]])
 def test_加bot_chatid非整数_400_bad_field(apif, telegram, configs_dir, channels_dir,
                                           port, chat_id):
     code, body = _post(apif, telegram, dispatcher_port=port, chat_id=chat_id)
     assert code == 400, body
     assert body["error"] in ("bad_field", "bad_body")
+    _clean(configs_dir, channels_dir)
+
+
+@pytest.mark.parametrize("field,value", [
+    pytest.param("dispatcher_port", None, id="端口纯ASCII数字字符串"),
+    pytest.param("chat_id", "123", id="chatid纯ASCII数字字符串"),
+])
+def test_加bot_纯ASCII数字字符串_过得了校验_走到getMe才失败(apif, telegram, port, configs_dir,
+                                                        channels_dir, field, value):
+    """现行行为（f863ec4）：端口、chat_id 收纯 ASCII 数字字符串（转整数），校验阶段不再 400。
+    getMe 回 401 让流程在校验之后停下，且不落盘。"""
+    telegram.mode = "401"
+    over = {"dispatcher_port": port, field: value}
+    if field == "dispatcher_port":
+        over[field] = str(port)  # 用空闲端口的纯数字字符串形态
+    code, body = _post(apif, telegram, **over)
+    assert code == 200, body
+    assert body["ok"] is False
+    assert body["stage"] == "invalid_token"
     _clean(configs_dir, channels_dir)
 
 
@@ -244,9 +264,11 @@ def test_模板列表_返回目录名与空白模板(api, persona_template, chan
     assert all("display_name" in t for t in body["templates"])
 
 
-def test_模板列表_频道目录读不到时200空列表(make_client, tmp_path):
-    """§7：模板扫描也经 `HUB_CHANNELS_DIR`（§13 A2）—— 指到不存在的目录是正常态，不是错误。"""
+def test_模板列表_频道目录读不到时200只有内置基础人设(make_client, tmp_path):
+    """§7：模板扫描也经 `HUB_CHANNELS_DIR`（§13 A2）—— 指到不存在的目录是正常态，不是错误。
+    现行行为（a3665e6）：目录读不到时列表里仍带内置一项 `_persona_basic`。"""
     c, _ = make_client(HUB_CHANNELS_DIR=str(tmp_path / "no-such-channels"))
     r = c.get("/hub/api/bots/templates")
     assert r.status_code == 200
-    assert r.get_json() == {"templates": []}
+    assert r.get_json() == {"templates": [{"id": "_persona_basic",
+                                           "display_name": "基础人设（通用模板）"}]}

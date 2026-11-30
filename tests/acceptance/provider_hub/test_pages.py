@@ -55,11 +55,12 @@ def test_bot状态页有重启全部入口(client):
     assert "重启" in body
 
 
-def test_朋友圈页顶部新增管理台链接(client):
-    """§2 表：`/` 唯一改动是顶部加一个「← 管理台」链接。"""
-    body = _html(client, "/")
-    assert 'href="/hub"' in body, "朋友圈页没有回管理台的入口"
-    assert "管理台" in body
+def test_朋友圈页已迁走_根路径302到壳(client):
+    """现行行为（b0821fc，用户 10-16 定朋友圈只在壳里留一份）：8765 的 `/` 不再渲染朋友圈页，
+    回 302 跳壳；原「顶部管理台链接」随页面一起迁走。"""
+    r = client.get("/", headers={"Accept": "text/html"})
+    assert r.status_code == 302
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments"
 
 
 def test_生图设置页顶部新增管理台链接(client):
@@ -67,10 +68,13 @@ def test_生图设置页顶部新增管理台链接(client):
     assert 'href="/hub"' in body
 
 
-def test_旧路径根路由不做重定向(client):
-    """§9.1 / S5：`/` 仍渲染朋友圈，门户首页另开在 /hub —— 不许 301/302 走人。"""
+def test_旧路径根路由_302到壳而不是渲染朋友圈(client):
+    """现行行为（b0821fc）：旧的 `/` 不再直出朋友圈（原 S5 承诺作废），
+    门户首页仍在 /hub；此用例守住「旧入口保持关闭」。"""
     r = client.get("/", headers={"Accept": "text/html"})
-    assert r.status_code == 200, "GET / 变成了 %s，S5 承诺的直达路径被破坏" % r.status_code
+    assert r.status_code == 302, "GET / 变成了 %s，旧入口应保持关闭并跳壳" % r.status_code
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments"
+    assert client.get("/hub", headers={"Accept": "text/html"}).status_code == 200
 
 
 @pytest.mark.parametrize("path", ["/hub", "/hub/provider", "/hub/bots"])

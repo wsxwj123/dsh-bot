@@ -64,9 +64,14 @@ def test_D2_非JSON请求体不再被猜着解析(client, path):
     assert r.status_code != 200, "%s 仍在猜着解析非 JSON 体" % path
 
 
-def test_门开启时朋友圈页仍是HTML不是JSON(make_client):
+def test_门开启时朋友圈页已迁走_登录后根路径302到壳_管理台页仍是HTML不是JSON(make_client):
+    """现行行为（b0821fc，用户 10-16 定朋友圈只在壳里留一份）：8765 的 `/` 回 302 跳壳；
+    门开启并登录后，管理台页面照旧是 HTML 而不是 JSON。"""
     c, _ = make_client(HUB_ACCESS_PASSWORD=PW)
     login(c, PW)
     r = c.get("/", headers={"Accept": "text/html"})
-    assert r.status_code == 200
-    assert "text/html" in r.headers.get("Content-Type", "")
+    assert r.status_code == 302
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments"
+    hub = c.get("/hub", headers={"Accept": "text/html"})
+    assert hub.status_code == 200
+    assert "text/html" in hub.headers.get("Content-Type", "")

@@ -100,25 +100,23 @@ def two_roots(sandbox):
     return {"legacy": legacy, "dsh": dsh, "life": life, "tmp": sandbox["tmp"]}
 
 
-def test_朋友圈页顶部名单_两套根齐全_含停用的bot4(two_roots, hub):
-    html = hub.get("/").get_data(as_text=True)
-    chips = _chips(html)
-    got = sorted(chips)
-    assert got == sorted(EXPECTED_CHIPS), (
-        "朋友圈页顶部名单不对（少一个、多一个、混进备份文件、或某只指向了别人的"
-        "朋友圈都算）。期望 %s，实得 %s" % (sorted(EXPECTED_CHIPS), got))
-    hrefs = [h for h, _n in chips]
-    assert len(hrefs) == len(set(hrefs)), "同一个入口在页面上出现了两次，%s" % chips
+def test_朋友圈页已迁走_两套根都摆好时根路径302到壳且不再渲染bot名单(two_roots, hub):
+    """现行行为（b0821fc，用户 10-16 定朋友圈只在壳里留一份）：8765 的 `/` 回 302 跳壳，
+    不再渲染朋友圈页，所以原先量的「顶部 bot 名单」在这里已无从断言，只守旧入口保持关闭。"""
+    r = hub.get("/")
+    assert r.status_code == 302
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments"
+    assert "bot-switcher" not in r.get_data(as_text=True), "旧入口不该再渲染 bot 名单"
 
 
 @pytest.mark.parametrize("href, name", BOT_ENTRIES)
-def test_朋友圈页每个入口点进去是它自己的朋友圈(two_roots, hub, href, name):
+def test_朋友圈页已迁走_每只bot的旧入口302到壳且带着自己的bot参数(two_roots, hub, href, name):
+    """现行行为（b0821fc）：`/?bot=<id>` 回 302，跳到壳里该 bot 的朋友圈（bot 参数原样带过去）；
+    原先量的页面标题（<title> 含显示名）在 8765 上已无页面可看。"""
     r = hub.get(href)
-    assert r.status_code == 200, "%s 期望 200，实得 %s" % (href, r.status_code)
-    m = re.search(r"<title>(.*?)</title>", r.get_data(as_text=True), re.S)
-    assert m, "页面没有 <title>"
-    assert name in m.group(1), (
-        "%s 打开的页面标题是 %r，不是 %s 的朋友圈" % (href, m.group(1), name))
+    assert r.status_code == 302, "%s 期望 302，实得 %s" % (href, r.status_code)
+    bot = href.split("?bot=", 1)[1]
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments?bot=" + bot
 
 
 def test_画风页每条的id就是配置文件名(two_roots, hub, styles_env):
@@ -162,19 +160,13 @@ def test_画风页的id与画风数据文件里的绑定键对得上(two_roots, 
         % r2.status_code)
 
 
-def test_撞同一个朋友圈名时_朋友圈只出一个入口且留痕(two_roots, hub, capsys, styles_env):
-    html = hub.get("/").get_data(as_text=True)
-    chips = _chips(html)
-    yasuna = [(h, n) for h, n in chips if h == "/?bot=yasuna"]
-    assert yasuna == [("/?bot=yasuna", "淑仪")], (
-        "朋友圈名 yasuna 撞车后应只出一个入口，且是在跑的旧根那份（淑仪）。实得 %s"
-        % yasuna)
-
-    # 不许静默。撞了哪两份配置要能在 stderr 里查出来
-    err = capsys.readouterr().err
-    lines = [ln for ln in err.splitlines() if "yasuna" in ln and "bot5" in ln]
-    assert lines, ("撞车没有留痕，stderr 里找不到同时提到 yasuna 与 bot5 的行。"
-                   "stderr 尾部 %r" % err[-400:])
+def test_撞同一个朋友圈名时_旧入口已关而画风页两条都保留(two_roots, hub, styles_env):
+    """现行行为（b0821fc）：8765 的朋友圈页已关，`/?bot=yasuna` 回 302 跳壳，
+    原先量的「朋友圈只出一个入口」与「撞车在 stderr 留痕」都发生在朋友圈页的渲染里，
+    8765 上已无从触发；画风页按配置列、撞名不合并的那一半照旧。"""
+    r = hub.get("/?bot=yasuna")
+    assert r.status_code == 302
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments?bot=yasuna"
 
     # 画风页按配置列，撞名不合并。少一条等于数据静默丢人
     ids = {b["id"] for b in _page_bots(hub.get("/styles").get_data(as_text=True))}
@@ -182,9 +174,9 @@ def test_撞同一个朋友圈名时_朋友圈只出一个入口且留痕(two_ro
         "画风页少了撞名里的某一条，实得 %s" % sorted(ids))
 
 
-def test_撞名两份都在跑时_入口留在新系统那份(sandbox, hub):
-    """两份配置都在跑是异常状态，但要有个确定行为。按修复时定的挑法，在跑的
-    那份优先，都跑着时新系统优先，用户看到的显示名与数据指向跟正在跑的系统一致。"""
+def test_撞名两份都在跑时_旧入口已关(sandbox, hub):
+    """两份配置都在跑是异常状态。原口径：在跑的那份优先，都跑着时新系统优先，入口留在新系统那份。
+    该选择发生在朋友圈页渲染里，8765 上已关，现在只守旧入口 302 跳壳。"""
     legacy = Path(sandbox["env"]["HUB_CONFIGS_DIR"])
     dsh = Path(sandbox["env"]["HUB_CONFIGS_DSH_DIR"])
     life = sandbox["tmp"] / "life"
@@ -198,7 +190,8 @@ def test_撞名两份都在跑时_入口留在新系统那份(sandbox, hub):
                   bot_channel_path=sandbox["tmp"] / "run" / "dsh-bot5", chat_id="77",
                   dispatcher_port=port)
 
-    chips = _chips(hub.get("/").get_data(as_text=True))
-    yasuna = [(h, n) for h, n in chips if h == "/?bot=yasuna"]
-    assert yasuna == [("/?bot=yasuna", "新系统五号")], (
-        "两份都在跑时应留新系统那份，显示名跟着它。实得 %s" % yasuna)
+    # 现行行为（b0821fc）：朋友圈页已迁走，8765 上不再有名单可挑；这里只守旧入口保持关闭。
+    r = hub.get("/?bot=yasuna")
+    assert r.status_code == 302
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments?bot=yasuna"
+    assert "新系统五号" not in r.get_data(as_text=True), "旧入口不该再渲染 bot 名单"

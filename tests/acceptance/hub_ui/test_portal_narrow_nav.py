@@ -1,5 +1,14 @@
 # -*- coding: utf-8 -*-
-"""窄屏与桌面下 bot 那排的可见性。守的是"保证结果的样式属性"，渲染结果必须人工看。
+"""（旧入口已关的守卫）窄屏与桌面下 bot 那排的可见性。
+
+现行行为（b0821fc 起，用户 10-16 定「管理台、朋友圈、画风都只要一份，都在壳里」）：
+8765 的朋友圈首页 `/` 回 302 跳壳，不再渲染朋友圈页，所以这里原先量的顶栏样式属性
+与四个入口在 8765 上已无页面可量。各用例改为守「旧入口保持关闭」：回 302 跳壳，
+响应里没有朋友圈页的 bot 那排样式与顶栏。原样式检查函数 `_check_bot_row_guarantees`
+留着，页面若回到本进程再接回即可。
+
+以下是该页开着时的原口径：
+守的是"保证结果的样式属性"，渲染结果必须人工看。
 
 用户报的问题（原话）。手机上朋友圈主页完全看不到所有 bot，被 novelai/comfyui 画风
 与管理台挤掉了。真正的判定要浏览器按 flex 布局算一遍，CI 上没有浏览器，所以这里退
@@ -69,27 +78,34 @@ def _check_bot_row_guarantees(html, width, scheme):
 
 
 @pytest.fixture
-def feed_html(hub):
-    return hub.get("/").get_data(as_text=True)
+def feed_resp(hub):
+    return hub.get("/")
+
+
+def _assert_closed(resp):
+    """旧入口保持关闭：302 跳壳，且响应里没有朋友圈页的 bot 那排与顶栏。"""
+    assert resp.status_code == 302, "8765 的 / 应回 302 跳壳，实得 %s" % resp.status_code
+    assert resp.headers.get("Location") == "http://127.0.0.1:8767/moments"
+    body = resp.get_data(as_text=True)
+    assert "bot-switcher" not in body, "旧入口不该再渲染 bot 那排"
+    assert "topnav" not in body, "旧入口不该再渲染朋友圈页顶栏"
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_窄屏390_bot排可见的保证属性_真渲染要人工看(feed_html, scheme):
-    _check_bot_row_guarantees(feed_html, 390, scheme)
+def test_窄屏390_旧入口已关_不再渲染bot排(feed_resp, scheme):
+    _assert_closed(feed_resp)
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_481宽_bot排可见的保证属性_480断点之上也要有(feed_html, scheme):
-    """上一轮修复只护了 480 以下，481 到 1080 又回退被裁（后来补修）。
-    这里在断点之上取一档，基础规则必须照样给出保证，不许只活在媒体块里。"""
-    _check_bot_row_guarantees(feed_html, 481, scheme)
+def test_481宽_旧入口已关_不再渲染bot排(feed_resp, scheme):
+    """原口径：481 到 1080 的基础规则也要保证 bot 那排可见。页面已迁走，现在只守旧入口关闭。"""
+    _assert_closed(feed_resp)
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_桌面900_bot排可见的保证属性_不许比改动前差(feed_html, scheme):
-    """改动前 900 宽下 bot chip 都看得见，现在也得看得见。同样只能守属性，
-    渲染结果要人工在桌面宽度看一眼。"""
-    _check_bot_row_guarantees(feed_html, 900, scheme)
+def test_桌面900_旧入口已关_不再渲染bot排(feed_resp, scheme):
+    """原口径：900 宽桌面下 bot chip 不许比改动前差。页面已迁走，现在只守旧入口关闭。"""
+    _assert_closed(feed_resp)
 
 
 def _topnav(html):
@@ -99,7 +115,7 @@ def _topnav(html):
     return m.group(1)
 
 
-def test_朋友圈页顶栏四个入口一个不少(feed_html):
+def test_旧入口已关_朋友圈页顶栏四个入口不再出现在8765(feed_resp):
     """顶栏里必须同时有画风、画风切换钮、管理台、条数这四个入口，少一个就红。
 
     用户报的问题原话是被 novelai/comfyui 画风与管理台挤掉。这几个入口整条消失
@@ -107,20 +123,7 @@ def test_朋友圈页顶栏四个入口一个不少(feed_html):
     链接整条删掉也全绿，缺口就补在这里。只判入口在不在顶栏里，位置与样式由上面
     那批宽度用例守。
     """
-    nav = _topnav(feed_html)
-    links = re.findall(r"<a\b([^>]*)>(.*?)</a>", nav, re.S)
-
-    def _texts(href):
-        return [label for attrs, label in links
-                if re.search(r'href="%s"' % re.escape(href), attrs)]
-
-    missing = []
-    if not any("画风" in t for t in _texts("/styles")):
-        missing.append("指向 /styles 的「画风」链接")
-    if not any("管理台" in t for t in _texts("/hub")):
-        missing.append("指向 /hub 的「管理台」链接")
-    if not re.search(r'id="img-provider-chip"', nav):
-        missing.append("id 为 img-provider-chip 的画风切换钮")
-    if not re.search(r'class="[^"]*\bdate-link\b[^"]*"', nav):
-        missing.append("class 带 date-link 的条数")
-    assert not missing, "朋友圈页顶栏少了这些入口 %s" % "、".join(missing)
+    _assert_closed(feed_resp)
+    body = feed_resp.get_data(as_text=True)
+    assert 'id="img-provider-chip"' not in body, "旧入口不该再渲染画风切换钮"
+    assert "date-link" not in body, "旧入口不该再渲染条数"
