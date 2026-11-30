@@ -24,11 +24,13 @@ def _sign(pw, salt, exp, nonce):
     return "%d.%s.%s" % (exp, nonce, sig)
 
 
-def test_门关闭时朋友圈首页直达_不跳登录(make_client):
-    """未设 HUB_ACCESS_PASSWORD 且监听回环 → 门关闭，老用户零改造。"""
+def test_门关闭时根路径302到壳_不跳登录(make_client):
+    """未设 HUB_ACCESS_PASSWORD 且监听回环 → 门关闭，不拦人。
+    现行行为（b0821fc）：朋友圈页已迁走，`/` 回 302 跳壳，目的地不是 /login。"""
     c, _ = make_client()
     r = c.get("/", headers=HTML)
-    assert r.status_code == 200, "门关闭时 GET / 必须直出朋友圈，不得跳登录"
+    assert r.status_code == 302, "门关闭时 GET / 应跳壳"
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments", "门关闭时不得跳登录"
 
 
 def test_门开启_未登录_HTML导航_302到login(make_client):
@@ -140,7 +142,10 @@ def test_cookie属性_HttpOnly与SameSiteLax且http下不设Secure(make_client):
 def test_登录成功后能访问受保护路径(make_client):
     c, _ = make_client(HUB_ACCESS_PASSWORD=PW)
     assert login(c, PW).status_code == 303
-    assert c.get("/", headers=HTML).status_code == 200
+    assert c.get("/hub", headers=HTML).status_code == 200
+    r = c.get("/", headers=HTML)
+    assert r.status_code == 302
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments", "登录后 `/` 应跳壳而不是被登录门拦回 /login"
 
 
 def test_登录口令错误_401且不签发cookie(make_client):
