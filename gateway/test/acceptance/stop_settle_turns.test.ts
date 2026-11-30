@@ -90,16 +90,25 @@ describe('停网关时收尾还在进行的轮', () => {
     })
   })
 
-  test('#4b 轮在 stop_wait_ms 内结束（等 8 秒、模型慢 1.5 秒）：停网关后该轮 ok，入站 done，不被收尾', async () => {
+  test('#4b 轮在 stop_wait_ms 内结束（等 8 秒、模型慢 1.5 秒）但回复被停止拦下没送达：停网关后入站 pending、attempts 不变；同一状态目录再启动后最终 done 且对方收到回复', async () => {
     await withBot({ gw: { stop_wait_ms: 8_000 } }, async c => {
       const mid = await sendSlowAndWaitInFlight(c, 1_500)
+      const attemptsBefore = inboundRow(c.b, FRIEND, mid)!.attempts
       const stop = await stopTimed(c.gw)
       expect(stop.code).toBe(0)
       expect(stop.ms, `退出耗时 ${stop.ms}ms`).toBeLessThan(10_000)
       expect(turns(c)[0]!.state).toBe('ok')
       expect(turns(c)[0]!.error ?? null).toBeNull()
       expect(turns(c).filter(t => t.state !== 'ok'), '不该有被收尾（crashed/aborted）或残留的轮').toEqual([])
-      expect(inboundRow(c.b, FRIEND, mid)!.state).toBe('done')
+      expect(c.tg.sentTo(FRIEND).map(s => s.text), '前提：回复被停止拦下，对方此时没收到任何消息').toEqual([])
+      const row = inboundRow(c.b, FRIEND, mid)!
+      expect(row.state, `回复没送达的入站应放回 pending，实得 ${JSON.stringify(row)}`).toBe('pending')
+      expect(row.attempts, `停前 attempts=${attemptsBefore}，停后 attempts=${row.attempts}`).toBe(attemptsBefore)
+      // 同一个 state 目录再启动：补回这条消息的回复
+      await c.gw.start()
+      await waitSentText(c.tg, FRIEND, '收到：你好', 0, 40_000)
+      await until(() => inboundRow(c.b, FRIEND, mid)?.state === 'done', '重启后入站落定为 done', 10_000)
+      expect(c.tg.sentTo(FRIEND).length, '重启后对方至少收到一条回复').toBeGreaterThanOrEqual(1)
     })
   })
 
