@@ -14,6 +14,7 @@ LEAKED = {
     "HUB_CHANNELS_DIR": "/nonexistent/leaked-channels",
     "HUB_CONFIGS_DIR": "/nonexistent/leaked-configs-legacy",
     "HUB_TELEGRAM_API_BASE": "http://127.0.0.1:2/leaked",
+    "BOTLIFE_STATE_DB": "/nonexistent/leaked-state.db",
 }
 
 

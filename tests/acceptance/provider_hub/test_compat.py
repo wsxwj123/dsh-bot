@@ -5,12 +5,57 @@
 **同一个 checkout 下，门关闭时的响应体 == 门开启并登录后的响应体**
 （§9.1 末行：唯一行为变化是新增 401/302 前置）。
 """
+import os
+import sys
+
 import pytest
 
 from conftest import login
 
 PW = "hub-access-pw-12345"
 OLD_GET_PATHS = ["/", "/styles", "/api/moments", "/api/styles", "/api/image_provider"]
+
+
+def _assert_db_path_is_temp(db_path, tmp_path_factory):
+    """白名单保险：db.DB_PATH 的 abspath 与 realpath 都必须落在总闸会话目录，或 pytest 临时基目录之下。
+
+    不能只比「是否在仓库目录内」：生产树的仓库根 state.db 是指向仓库外真库的软链，realpath
+    会解析到仓库外而被放行。取不到总闸目录也拒绝。
+
+    前提：pytest 的 --basetemp 不得指向仓库、真库所在目录或它们的上级，否则白名单里的
+    「pytest 临时目录」会把它们一并放行。
+
+    同一份判定在两处各写了一遍（不合并）：本函数与 tests/acceptance/moments_same_kind/conftest.py 里的
+    `_assert_db_path_is_temp`，改一处要同改另一处。
+    """
+    gate = getattr(sys, "_dsh_bot_test_gate", None)
+    gate_dir = gate.get("dir") if isinstance(gate, dict) else None
+    roots = []
+    for base in (gate_dir, str(tmp_path_factory.getbasetemp())):
+        if base:
+            roots += [os.path.abspath(base), os.path.realpath(base)]
+    if not gate_dir:
+        pytest.fail("取不到总闸会话目录，拒绝对 db.DB_PATH 建表", pytrace=False)
+    for form in (os.path.abspath(db_path), os.path.realpath(db_path)):
+        if not any(os.path.commonpath([form, r]) == r for r in roots):
+            pytest.fail(
+                "db.DB_PATH=%s（解析为 %s）不在总闸会话目录或 pytest 临时目录之下：总闸没有把 "
+                "BOTLIFE_STATE_DB 改道，拒绝建表，避免对真库（含软链指向的库）跑迁移或写行"
+                % (db_path, form), pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _temp_state_db_schema(tmp_path_factory):
+    """给总闸改道出来的临时库建好表结构（仅本文件的用例）。
+
+    朋友圈 / 用户资料接口会读 moments、bot_profiles 表。总闸把 BOTLIFE_STATE_DB 改道到空库后，
+    原先靠仓库根 state.db 里碰巧已有的表就没了（no such table）。这里对 db.DB_PATH 跑幂等的
+    db.init()；DB_PATH 不在白名单（总闸会话目录、pytest 临时目录）内就拒绝。
+    """
+    import db
+    _assert_db_path_is_temp(db.DB_PATH, tmp_path_factory)
+    db.init()
+    yield
 
 
 @pytest.mark.parametrize("path", OLD_GET_PATHS)
