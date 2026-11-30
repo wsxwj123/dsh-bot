@@ -7,7 +7,7 @@
 `no such table: call_log`。所以这里在每条用例前对 `db.DB_PATH` 跑一次 `db.init()`（幂等，
 只建表）。
 
-保险：`db.DB_PATH` 万一落在仓库目录里（总闸没生效），拒绝执行，绝不在仓库根建库。
+保险（白名单）：`db.DB_PATH` 必须在总闸会话目录或 pytest 临时目录之下，否则拒绝执行。
 """
 
 
@@ -40,16 +40,36 @@ _require_total_gate()
 del _require_total_gate
 
 import os
+import sys
 
 import pytest
 
 
+def _assert_db_path_is_temp(db_path, tmp_path_factory):
+    """白名单保险：db.DB_PATH 的 abspath 与 realpath 都必须落在总闸会话目录，或 pytest 临时基目录之下。
+
+    不能只比「是否在仓库目录内」：生产树的仓库根 state.db 是指向仓库外真库的软链，realpath
+    会解析到仓库外而被放行。取不到总闸目录也拒绝。
+    """
+    gate = getattr(sys, "_dsh_bot_test_gate", None)
+    gate_dir = gate.get("dir") if isinstance(gate, dict) else None
+    roots = []
+    for base in (gate_dir, str(tmp_path_factory.getbasetemp())):
+        if base:
+            roots += [os.path.abspath(base), os.path.realpath(base)]
+    if not gate_dir:
+        pytest.fail("取不到总闸会话目录，拒绝对 db.DB_PATH 建表", pytrace=False)
+    for form in (os.path.abspath(db_path), os.path.realpath(db_path)):
+        if not any(os.path.commonpath([form, r]) == r for r in roots):
+            pytest.fail(
+                "db.DB_PATH=%s（解析为 %s）不在总闸会话目录或 pytest 临时目录之下：总闸没有把 "
+                "BOTLIFE_STATE_DB 改道，拒绝建表，避免对真库（含软链指向的库）跑迁移或写行"
+                % (db_path, form), pytrace=False)
+
+
 @pytest.fixture(autouse=True)
-def _temp_state_db_schema():
+def _temp_state_db_schema(tmp_path_factory):
     import db
-    repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-    path = os.path.realpath(db.DB_PATH)
-    if os.path.commonpath([path, os.path.realpath(repo)]) == os.path.realpath(repo):
-        raise RuntimeError("db.DB_PATH=%s 落在仓库目录里：总闸没有把 BOTLIFE_STATE_DB 改道，拒绝建表" % path)
+    _assert_db_path_is_temp(db.DB_PATH, tmp_path_factory)
     db.init()
     yield

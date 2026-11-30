@@ -247,6 +247,25 @@ def test_对照_去掉总闸的改道后_探针真的会写到仓库根_证明�
     assert "仓库根 state.db 在会话期间变了" in out      # 兜底同时报出来
 
 
+def test_对照_仓库根state_db是指向仓库外的软链且总闸改道失效_建表夹具拒绝执行且外部真库不动(repo, tmp_path):
+    """生产树布局：仓库根 state.db 是软链，指向仓库外的真库。夹具的保险不能被软链绕过。"""
+    outside = tmp_path / "outside-real.db"
+    outside.write_bytes(b"pretend this is the real database")
+    os.symlink(str(outside), str(repo / "state.db"))
+    before = hashlib.sha256(outside.read_bytes()).hexdigest(), outside.stat().st_mtime_ns
+    conftest = repo / "tests" / "conftest.py"
+    text = conftest.read_text(encoding="utf-8")
+    needle = '"BOTLIFE_STATE_DB": os.path.join(base, "state.db"),'
+    assert text.count(needle) == 1
+    conftest.write_text(text.replace(needle, ""), encoding="utf-8")
+    for target in ("tests/acceptance/moments_same_kind", "tests/acceptance/provider_hub/test_compat.py"):
+        code, out = _pytest(repo, target, "-x")
+        assert code != 0, out
+        assert "拒绝建表" in out, out
+        assert (hashlib.sha256(outside.read_bytes()).hexdigest(), outside.stat().st_mtime_ns) == before, \
+            "%s：外部真库被动了" % target
+
+
 # ------------------------------------------------------------------ 第 4 条：子目录自己钉的以子目录为准
 
 # bot_ops、legacy_entry、desync 三个真实目录的回归，由「分目录整跑」承担（见交付说明）：
