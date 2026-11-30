@@ -137,4 +137,22 @@ describe('停网关后续修', () => {
       expect(c.tg.sentTo(FRIEND).length, '重启后对方至少收到一条回复').toBeGreaterThanOrEqual(1)
     })
   }, 120_000)
+
+  test('B6 等待期内回复被停止拦下后模型调 stay_silent 结束这一轮（!silentafter）：入站 pending、attempts 不变；同状态目录重启后对方收到回复、入站 done', async () => {
+    await withBot({ gw: { stop_wait_ms: 8_000 } }, async c => {
+      const mid = c.tg.pushText(FRIEND, '你好 !slow:1500 !silentafter')
+      await until(() => chatPrompts(c.b).length >= 1 && turns(c).length >= 1, '模型收到 prompt 且账本里有这一轮', 20_000)
+      const attemptsBefore = inboundRow(c.b, FRIEND, mid)!.attempts
+      const stop = await stopTimed(c.gw)
+      expect(stop.code).toBe(0)
+      expect(c.tg.sentTo(FRIEND).map(s => s.text), '前提：回复被停止拦下，对方此时没收到任何消息').toEqual([])
+      const row = inboundRow(c.b, FRIEND, mid)!
+      expect(row.state, `被拦下的回复不能算"选择不回"，实得 ${JSON.stringify(row)}`).toBe('pending')
+      expect(row.attempts, `停前 attempts=${attemptsBefore}，停后 attempts=${row.attempts}`).toBe(attemptsBefore)
+      await c.gw.start()
+      await waitSentText(c.tg, FRIEND, '收到：', 0, 40_000)
+      await until(() => inboundRow(c.b, FRIEND, mid)?.state === 'done', '重启后入站落定为 done', 10_000)
+      expect(c.tg.sentTo(FRIEND).length, '重启后对方至少收到一条回复').toBeGreaterThanOrEqual(1)
+    })
+  }, 120_000)
 })
