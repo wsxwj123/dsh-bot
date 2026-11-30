@@ -109,6 +109,13 @@ const SEED_RECENT_RATIO = 0.1
 const HELD_TTL_MS = 72 * 3600_000
 /** 一轮最多带几条电话记录，更早的标 dropped */
 const HELD_MAX = 5
+/** 停网关的总时限：等进行中的轮 + 收尾 + 停 dsh 都要在 launchd 的 20 秒强杀之前做完（plist 没写 ExitTimeOut） */
+const STOP_BUDGET_MS = 18_000
+/** 给停止收尾和关账本留的余量 */
+const STOP_SETTLE_RESERVE_MS = 1_000
+/** 停 dsh 每一段等待（关输入后、SIGTERM 后）的上下限：上限即 DshProcess.stop 的缺省值 */
+const DSH_STOP_GRACE_MS = 5_000
+const STOP_DSH_MIN_GRACE_MS = 200
 
 type ActiveTurn = {
   turnId: number
@@ -1082,6 +1089,7 @@ export class Engine {
   }
 
   async stop(waitMs = this.cfg.gw.stopWaitMs): Promise<void> {
+    const startedAt = Date.now()
     this.beginStop()
     for (const t of this.timers) clearInterval(t)
     if (this.resendTimer) { clearTimeout(this.resendTimer); this.resendTimer = null }
@@ -1091,13 +1099,15 @@ export class Engine {
     while (this.runningCount > 0 && Date.now() < end) await sleep(100)
     // 必须在停 dsh 之前定下：dsh 一退，还在等回复的回合会按"模型崩溃"自行结束，抢在收尾前把轮写成别的结果
     if (this.runningCount > 0) this.handedToStopSettle = true
-    await this.dsh.stop()
+    // 停 dsh 用剩余预算：它最多等两段（关输入后、SIGTERM 后）再强杀，每段取剩余的一半，留出收尾和关账本的余量
+    const left = STOP_BUDGET_MS - STOP_SETTLE_RESERVE_MS - (Date.now() - startedAt)
+    await this.dsh.stop(Math.max(STOP_DSH_MIN_GRACE_MS, Math.min(DSH_STOP_GRACE_MS, Math.floor(left / 2))))
   }
 
   /** 停止收尾（engine.stop 之后、关账本之前调用）：到点没结束的轮按启动补救的同一套规则落定，免得停用期间一直挂着"进行中" */
   settleOnStop(): RecoveryReport {
     this.handedToStopSettle = true
-    const rep = this.ledger.settleOnStop(this.cfg.gw.maxTurnRetries + 1)
+    const rep = this.ledger.settleOnStop()
     // 和启动补救一样：段作废了就清群近况水位，否则下次的新段不会重注群近况/群图
     for (const segId of rep.abandonedSegments) {
       const chatId = this.ledger.segment(segId)?.chat_id
@@ -1305,6 +1315,8 @@ export class Engine {
     ]
     const since = Date.now()
     const delay = await this.runBatch(chatId, batch, images.blocks, recap, pendingMetas, held)
+    // 这一轮已交给停止收尾（没正常结束）：轮后的登记也不做，直接退出
+    if (this.handedToStopSettle) return 0
     // 这一轮说了"三点提醒你"却没登记：能换算时间的替它登记，下一轮告诉它；换算不了的下一轮提醒它自己登记
     // 承诺、被晾追问只在私聊里（群里谁说话由导演决定）
     if (!isGroupChat(chatId)) {
@@ -1313,7 +1325,8 @@ export class Engine {
       if (this.ledger.sentTextsSince(chatId, since).length > 0) this.hang.onOutbound(chatId)
     }
     // 这一轮之后用量到线了：趁这个聊天还占着，马上换段（下一条消息就不用等摘要了）
-    if (delay === 0) await this.maybeRoll(chatId, [])
+    // 正在停止：不再换段（换段要再跑一轮摘要、可能开新会话）；轮内正常结束时上面的承诺登记照常写，免得丢
+    if (delay === 0 && !this.stopping && !this.handedToStopSettle) await this.maybeRoll(chatId, [])
     return delay
   }
 
@@ -1361,6 +1374,9 @@ export class Engine {
     const g = this.cfg.gw
 
     for (;;) {
+      // 已交给停止收尾：不再开新轮（催促、重试也不开）；已是 in_turn 的入站由停止收尾放回队列。
+      // 只看 handedToStopSettle：停止等待期内轮正常结束、按规则要开的催促轮照旧开，让入站在等待期内落定
+      if (this.handedToStopSettle) return 0
       const turn = this.ledger.startTurn({ chatId, segmentId: seg.id, kind, inboundIds: ids, attempt, rootId })
       rootId ??= turn.id
       let outcome = await this.runPrompt(turn.id, rootId, seg, blocks)

@@ -571,18 +571,20 @@ export class Ledger {
   }
 
   /**
-   * 网关停止、等进行中的轮到点仍没结束时调用（关账本之前）。规则与启动补救同一套，只是错误文案写 stopped。
+   * 网关停止、等进行中的轮到点仍没结束时调用（关账本之前）。规则与启动补救同一套，差别：错误文案写 stopped；
+   * 手动停用不算失败（用户 11-30 定），sent 轮没送达的入站放回队列但不计尝试次数，因此也不会因此变 dead。
    * 调用方须保证此后不再有对这些轮的结束写入（engine.stop 到点后会让还在跑的回合不再写账本）。
    */
-  settleOnStop(maxAttempts: number): RecoveryReport {
-    return this.settleOpenTurns(maxAttempts, 'stop')
+  settleOnStop(): RecoveryReport {
+    return this.settleOpenTurns(Number.POSITIVE_INFINITY, 'stop')
   }
 
   /**
    * 收尾还在 preparing / sent 的轮。规则：
    * - 还在 preparing 的轮：没发给 dsh，消息放回队列，段照常续用。
    * - 已经 sent 的轮：不知道消息进没进 dsh 的历史，段作废（下一轮开新段、用账本补前情）。
-   *   这一串已经有回复送达（或可能送达）就不再重试，否则放回队列。
+   *   这一串已经有回复送达（或可能送达）就不再重试，否则放回队列：启动补救计一次尝试（超过 maxAttempts 记 dead），
+   *   停止收尾不计（停用不是失败）。
    * - 还在 pending 的发送记录：可能已经发出去了，记为 ambiguous，绝不重发。
    */
   private settleOpenTurns(maxAttempts: number, cause: 'restart' | 'stop'): RecoveryReport {
@@ -619,7 +621,10 @@ export class Ledger {
         } else {
           for (const id of stillMine) {
             const row = this.inbound(id)!
-            if (row.attempts + 1 > maxAttempts) {
+            if (cause === 'stop') {
+              this.db.query(`UPDATE inbound SET state = 'pending', turn_id = NULL WHERE id = ?`).run(id)
+              rep.requeued.push(id)
+            } else if (row.attempts + 1 > maxAttempts) {
               this.settleInbound([id], 'dead', 'too many crashes')
             } else {
               this.requeueInbound([id])
