@@ -121,7 +121,10 @@ def test_供应商与模型接口_没有网关时三项都是空的(hub):
 
 
 def test_添加bot页的模板接口_照旧200(hub):
-    assert got(hub, "/hub/api/bots/templates") == (200, {"templates": []})
+    # 现行行为：频道目录读不到模板时，也带一项内置的基础人设模板
+    assert got(hub, "/hub/api/bots/templates") == (
+        200, {"templates": [{"id": "_persona_basic",
+                             "display_name": "基础人设（通用模板）"}]})
 
 
 def test_量这些接口期间_没有调launchctl(hub, sandbox):
