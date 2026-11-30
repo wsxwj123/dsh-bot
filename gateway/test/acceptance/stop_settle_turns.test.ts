@@ -149,4 +149,50 @@ describe('stop_wait_ms 配置校验', () => {
 
   test('#6a stop_wait_ms=-1：报配置错误、不启动，错误信息含 stop_wait_ms', async () => { await expectConfigError(-1) })
   test('#6b stop_wait_ms="abc"：报配置错误、不启动，错误信息含 stop_wait_ms', async () => { await expectConfigError('abc') })
+
+  test('#10a stop_wait_ms=16000（超过上限 15000）：报配置错误、不启动，错误信息含 stop_wait_ms', async () => { await expectConfigError(16_000) })
+
+  test('#10b stop_wait_ms=15000（上限本身）：能正常启动，并能回复消息', async () => {
+    await withBot({ gw: { stop_wait_ms: 15_000 } }, async c => {
+      expect(c.gw.proc, '网关进程应在运行').toBeTruthy()
+      expect(c.gw.proc!.exitCode).toBeNull()
+      c.tg.pushText(FRIEND, '你好')
+      await waitSentText(c.tg, FRIEND, '收到：你好')
+    })
+  })
+})
+
+describe('第二轮：手动停用不算一次失败', () => {
+  test('#8 慢轮中停网关：被收尾的入站 pending，且 attempts 与停前相同（不加 1）', async () => {
+    await withBot({ gw: { stop_wait_ms: 300 } }, async c => {
+      const mid = await sendSlowAndWaitInFlight(c, 5_000)
+      const before = inboundRow(c.b, FRIEND, mid)
+      expect(before, '停前账本里应有这条入站消息').toBeTruthy()
+      const attemptsBefore = before!.attempts
+      await stopTimed(c.gw)
+      const after = inboundRow(c.b, FRIEND, mid)
+      expect(after!.state).toBe('pending')
+      expect(after!.attempts, `停前 attempts=${attemptsBefore}，停后 attempts=${after!.attempts}`).toBe(attemptsBefore)
+    })
+  })
+
+  test('#9 同一条消息连续 3 次「启动→轮进行中→停网关」：入站仍是 pending（不是 dead），再启动一次能得到回复', async () => {
+    await withBot({ gw: { stop_wait_ms: 300 } }, async c => {
+      const mid = await sendSlowAndWaitInFlight(c, 5_000)
+      for (let round = 1; round <= 3; round++) {
+        if (round > 1) {
+          await c.gw.start()
+          await until(() => prompts(c.b).length >= round && turns(c).length >= round, `第 ${round} 次启动后模型再次收到这条消息`, 30_000)
+        }
+        await stopTimed(c.gw)
+        const row = inboundRow(c.b, FRIEND, mid)
+        expect(row!.state, `第 ${round} 次停网关后入站应为 pending，实得 ${JSON.stringify(row)}`).toBe('pending')
+        expect(row!.turn_id ?? null).toBeNull()
+      }
+      expect(c.tg.sentTo(FRIEND).map(s => s.text), '3 次都被停掉，不该有任何回复送达').toEqual([])
+      await c.gw.start()
+      await waitSentText(c.tg, FRIEND, '收到：你好', 0, 40_000)
+      await until(() => inboundRow(c.b, FRIEND, mid)?.state === 'done', '入站落定为 done', 10_000)
+    })
+  })
 })
