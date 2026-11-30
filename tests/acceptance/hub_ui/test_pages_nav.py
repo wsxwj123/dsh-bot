@@ -125,6 +125,11 @@ def test_既有页面还能开(hub):
     已从清单拿掉，去向是上面的 test_旧页provider已下线_只回302不再出页面。
     """
     for path in ("/hub", "/hub/dsh-model", "/hub/bots", "/hub/addbot", "/hub/params", "/hub/provider",
-                 "/styles", "/"):
+                 "/styles"):
         r = hub.get(path)
         assert r.status_code == 200, "%s 期望 200，实得 %s" % (path, r.status_code)
+    # 现行行为（b0821fc，用户 10-16 定朋友圈只在壳里留一份）：8765 的朋友圈首页 `/` 已关，
+    # 不再回 200，改为 302 跳壳。
+    r = hub.get("/")
+    assert r.status_code == 302, "/ 应回 302 跳壳，实得 %s" % r.status_code
+    assert r.headers.get("Location") == "http://127.0.0.1:8767/moments"

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""用户在主页发朋友圈后，通知投给各 bot 的通道选择。守用户感觉得到的结果。
+"""（旧入口已关的守卫）用户在 8765 发朋友圈，不再投递通知给任何 bot。
+
+现行行为（b0821fc 起，用户 10-16 定「管理台、朋友圈、画风都只要一份，都在壳里」）：
+8765 上的朋友圈写接口已关，`POST /api/moment` 回 410 `{"error":"moved",...}`，
+不再向任何 bot 投递通知。本文件原先量的「按在跑那份配置选通道投递」在这个入口上已
+无从触发；这里改成旧入口保持关闭的守卫：回 410 moved，且各通道都没有收到任何通知。
+
+以下是该入口开着时的原口径，保留作为各用例构造场景的说明：
 
 混跑期一个 bot 可能在新旧两套配置里各有一条记录，投递口径是"每个 bot 取在跑的那
 一份"。
@@ -75,11 +82,12 @@ def _make_legacy_bot(sandbox, name, *, dispatcher_port, enabled=True, display_na
 
 def _post_moment(hub, text="今天下雨"):
     r = hub.post("/api/moment", json={"text": text})
-    assert r.status_code == 200, "发朋友圈期望 200，实得 %s，%s" % (r.status_code, r.get_data(as_text=True))
+    assert r.status_code == 410, "旧入口发朋友圈期望 410，实得 %s，%s" % (r.status_code, r.get_data(as_text=True))
+    assert r.get_json()["error"] == "moved"
     return r
 
 
-def test_旧系统的bot通知写进它自己的通道目录(sandbox, hub, dispatcher):
+def test_旧入口已关_旧系统的bot通道目录收不到通知(sandbox, hub, dispatcher):
     legacy_channel = _make_legacy_bot(sandbox, "bot2", display_name="李彤彤",
                                       dispatcher_port=dispatcher.port)
     # 新系统里也有一条 bot2，写着 enabled:false（意思是跑在旧系统）
@@ -87,15 +95,11 @@ def test_旧系统的bot通知写进它自己的通道目录(sandbox, hub, dispa
 
     _post_moment(hub, "今天下雨")
 
-    files = _inbox_files(legacy_channel)
-    assert len(files) == 1, "旧系统在跑的 bot2 应恰好收到一份通知，实得 %s" % files
-    body = json.loads(files[0].read_text(encoding="utf-8"))
-    assert "今天下雨" in body["text"], "通知里应带上用户发的正文，实得 %r" % body["text"][:200]
-    assert _inbox_files(dsh_channel) == [], (
-        "bot2 跑在旧系统，通知不许写进新系统那份的通道目录")
+    assert _inbox_files(legacy_channel) == [], "旧入口已关，旧系统的 bot2 不该收到通知"
+    assert _inbox_files(dsh_channel) == [], "旧入口已关，新系统那份的通道目录也不该有通知"
 
 
-def test_新系统的bot通知走网关不写inbox(sandbox, hub, dispatcher):
+def test_旧入口已关_新系统的bot网关没收到投递也不写inbox(sandbox, hub, dispatcher):
     life = sandbox["tmp"] / "life"
     write_bot_cfg(life, "chenlulu", display_name="陈露露")
 
@@ -109,17 +113,13 @@ def test_新系统的bot通知走网关不写inbox(sandbox, hub, dispatcher):
         _post_moment(hub, "在吗")
 
         hits = gw.hits("/v1/inject")
-        assert len(hits) == 1, "网关应恰好收到一条投递，实得 %s 条" % len(hits)
-        assert hits[0]["auth_ok"], "投递没带对网关口令"
-        assert hits[0]["body"]["chat_id"] == CHAT_ID
-        assert hits[0]["body"]["key"].startswith("user-moment:"), (
-            "投递的幂等键不对，实得 %r" % hits[0]["body"]["key"])
-        assert _inbox_files(channel) == [], "新系统的 bot 投给网关后不该再写 inbox"
+        assert hits == [], "旧入口已关，网关不该收到投递，实得 %s 条" % len(hits)
+        assert _inbox_files(channel) == [], "旧入口已关，新系统的 bot 也不该写 inbox"
     finally:
         gw.stop()
 
 
-def test_两边都停用的bot一边也不收(sandbox, hub, dispatcher):
+def test_旧入口已关_两边都停用的bot一边也不收(sandbox, hub, dispatcher):
     legacy_channel = _make_legacy_bot(sandbox, "bot9", enabled=False,
                                       dispatcher_port=dispatcher.port)
     dsh_channel = _make_dsh_bot(sandbox, "bot9", enabled=False,
@@ -131,7 +131,7 @@ def test_两边都停用的bot一边也不收(sandbox, hub, dispatcher):
     assert _inbox_files(dsh_channel) == [], "停用的 bot 不许收到通知（新系统这边）"
 
 
-def test_新系统bot网关不在时也写自己目录_不写旧系统的(sandbox, hub, dispatcher):
+def test_旧入口已关_新系统bot网关不在时自己目录与旧系统目录都没有通知(sandbox, hub, dispatcher):
     """新系统那份在跑、网关暂时没起来时，投递落回新系统自己的通道目录。
     旧系统那份是停用的，通知无论如何不许落过去。"""
     legacy_channel = _make_legacy_bot(sandbox, "bot4", enabled=False,
@@ -141,13 +141,13 @@ def test_新系统bot网关不在时也写自己目录_不写旧系统的(sandbo
 
     _post_moment(hub, "早")
 
-    assert len(_inbox_files(dsh_channel)) == 1, (
-        "网关不在时通知应落回新系统自己的通道目录，实得 %s" % _inbox_files(dsh_channel))
+    assert _inbox_files(dsh_channel) == [], (
+        "旧入口已关，网关不在时新系统自己的通道目录也不该有通知")
     assert _inbox_files(legacy_channel) == [], (
-        "bot4 的新系统那份在跑，通知不许投到没在跑的旧系统那份")
+        "旧入口已关，旧系统那份的通道目录不该有通知")
 
 
-def test_同一个朋友圈名只投一份通知(sandbox, hub, dispatcher):
+def test_旧入口已关_同一个朋友圈名撞车时两份通道目录都没有通知(sandbox, hub, dispatcher):
     """新栈 bot5（停用，life 指向旧栈 yasuna）与旧栈 yasuna 撞同一个朋友圈名。
     两个人格跑同一份生活数据，通知只该投一份，投到在跑的那份去。"""
     life = sandbox["tmp"] / "life"
@@ -160,13 +160,11 @@ def test_同一个朋友圈名只投一份通知(sandbox, hub, dispatcher):
 
     _post_moment(hub, "晚安")
 
-    files = _inbox_files(legacy_channel)
-    assert len(files) == 1, "撞名时应只投一份到在跑的那份，实得 %s" % files
-    assert _inbox_files(dsh_channel) == [], (
-        "bot5 跑在旧系统，通知不许写进新系统那份的通道目录，也不许重投一份")
+    assert _inbox_files(legacy_channel) == [], "旧入口已关，撞名的旧系统那份不该收到通知"
+    assert _inbox_files(dsh_channel) == [], "旧入口已关，撞名的新系统那份也不该收到通知"
 
 
-def test_拉起worker打的是在跑那份配置写的端口(sandbox, hub, dispatcher):
+def test_旧入口已关_不再向任何dispatcher端口发拉起worker请求(sandbox, hub, dispatcher):
     """混跑期新旧同名，旧栈那份在跑。拉起 worker 的端口必须取「在跑的那份」
     配置里写的值。
 
@@ -183,7 +181,5 @@ def test_拉起worker打的是在跑那份配置写的端口(sandbox, hub, dispa
     _post_moment(hub, "今天下雨")
 
     hits = dispatcher.hits("/ensure_worker")
-    assert len(hits) == 1, (
-        "拉起 worker 应恰好打到在跑那份配置的端口一次，实得 %s 条。打到新栈那份的"
-        "端口（%s，没人听）或注册表派生端口都算红" % (len(hits), dead_port))
-    assert hits[0]["method"] == "POST", "拉起用的是 POST，实得 %s" % hits[0]["method"]
+    assert hits == [], (
+        "旧入口已关，不该再拉起 worker，实得 %s 条（新栈那份的端口是 %s）" % (len(hits), dead_port))
