@@ -1233,7 +1233,7 @@ def _gateway_key(key, limit=GATEWAY_KEY_MAX):
 
 
 def _notify(bot_id):
-    """投递通知（约定 5.7，补充文件 6.2）：形状 → 名单 → 停用 → 这只 bot 的网关 ``POST /v1/inject``。
+    """投递通知（约定 5.7，补充文件 6.2）：形状 → 名单 →（voice_call 先看迁出标记）停用 → 这只 bot 的网关 ``POST /v1/inject``。
 
     ``group_turn``（约定 5.12.3，补充文件 9.6）多带群号：停用之后先看 access.json 里有没有这个群，
     再以来源 ``director`` 注入这个群的聊天；别的同另三种来源。
@@ -1257,6 +1257,10 @@ def _notify(bot_id):
     elif "chat_id" in body or "human_ts" in body:
         raise _invalid("只有 group_turn 才能带 chat_id 和 human_ts")
     bot = _require_bot(bot_id)
+    # 约定 v1.11 5.25.3：电话记录先看迁出标记（同 _require_readable 口径，读不出、格式不对也算），优先于停用；
+    # 迁走的 bot 投进来的记录会留在旧底层，主人在另一边看不到。其余四种来源不看标记。
+    if source == "voice_call" and _moved_to(bot["id"]) is not None:
+        raise Refuse(409, "moved", "这只 bot 已迁到另一种底层，电话记录没有投到这边")
     _require_enabled(bot)
     if source == "voice_call":
         return _notify_voice_call(bot, text, key)
@@ -3202,12 +3206,15 @@ def _moved_to(bot_id):
     """13.1、13.2：迁出标记里的去向（``pending`` 或 ``claude``）；没有标记为 None。
 
     标记在（软链、目录也算在）但读不出、格式不对、去向不认识，一律按 ``pending`` 报，启用照样拒绝（宁可拦住）。
+    O_NONBLOCK：标记位置是 FIFO 等特殊文件时打开与读取都不卡住线程（同 read_memory_head），不是普通文件也按读不出算。
     """
     path = _moved_path(bot_id)
     if not os.path.lexists(path):
         return None
     try:
-        with os.fdopen(os.open(path, os.O_RDONLY | _NOFOLLOW), "rb") as f:
+        with os.fdopen(os.open(path, os.O_RDONLY | _NOFOLLOW | getattr(os, "O_NONBLOCK", 0)), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return "pending"
             m = MOVED_LINE_RE.match(f.read(4096).decode("utf-8"))
     except (OSError, ValueError):
         return "pending"
