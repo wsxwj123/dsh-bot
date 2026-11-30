@@ -5,7 +5,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { FAKE_ACP, FRIEND, Gateway, OWNER, chatPrompts, dshStarts, inboundRow, lifecycle, q, sleep, until, warmUp, withBot, type BotEnv, type Ctx } from './_acc'
+import { FAKE_ACP, FRIEND, Gateway, OWNER, chatPrompts, dshStarts, inboundRow, lifecycle, q, sleep, until, waitSentText, warmUp, withBot, type BotEnv, type Ctx } from './_acc'
 
 setDefaultTimeout(90_000)
 
@@ -115,6 +115,26 @@ describe('停网关后续修', () => {
       await until(() => c.tg.faults.length === 0, '一次 getUpdates 已被卡住', 10_000)
       const stop = await stopTimed(c.gw)
       expect(stop.ms, `停止总耗时 ${stop.ms}ms`).toBeLessThanOrEqual(19_000)
+    })
+  }, 120_000)
+
+  test('B5 等待期内回复被停止拦下后轮以空内容结束（!emptyafter）：入站 pending、attempts 不变、不是 dead、主人没收到失败通知；同状态目录重启后对方收到回复、入站 done', async () => {
+    await withBot({ gw: { stop_wait_ms: 8_000 } }, async c => {
+      const mid = c.tg.pushText(FRIEND, '你好 !slow:1500 !emptyafter')
+      await until(() => chatPrompts(c.b).length >= 1 && turns(c).length >= 1, '模型收到 prompt 且账本里有这一轮', 20_000)
+      const attemptsBefore = inboundRow(c.b, FRIEND, mid)!.attempts
+      const stop = await stopTimed(c.gw)
+      expect(stop.code).toBe(0)
+      expect(c.tg.sentTo(FRIEND).map(s => s.text), '前提：回复被停止拦下，对方此时没收到任何消息').toEqual([])
+      const row = inboundRow(c.b, FRIEND, mid)!
+      expect(row.state, `不该是 dead/done，实得 ${JSON.stringify(row)}`).toBe('pending')
+      expect(row.attempts, `停前 attempts=${attemptsBefore}，停后 attempts=${row.attempts}`).toBe(attemptsBefore)
+      const fail = c.tg.sentTo(OWNER).map(s => s.text ?? '').filter(t => /仍然失败|已放弃|重试/.test(t))
+      expect(fail, '主人不该收到「重试后仍然失败」类通知').toEqual([])
+      await c.gw.start()
+      await waitSentText(c.tg, FRIEND, '收到：', 0, 40_000)
+      await until(() => inboundRow(c.b, FRIEND, mid)?.state === 'done', '重启后入站落定为 done', 10_000)
+      expect(c.tg.sentTo(FRIEND).length, '重启后对方至少收到一条回复').toBeGreaterThanOrEqual(1)
     })
   }, 120_000)
 })
