@@ -91,9 +91,12 @@ def _arm_hub_ok(bun, telegram, launchctl, heartbeat):
 # ------------------------------------------------------------ 清单 1 ~ 4：新建的端口复查
 
 def test_清单1_新建页_落盘前端口被别人监听_409_port_in_use_且什么都不留(
-        client, sandbox, bun, telegram, launchctl, heartbeat, as_darwin, life_dir,
+        client, sandbox, bun, telegram, launchctl, as_darwin, life_dir,
         grab_port_after_getme):
-    _arm_hub_ok(bun, telegram, launchctl, heartbeat)
+    # 被拒路径走不到心跳等待，这里不启动心跳 ticker（它会往 bots/<id>/state/heartbeat 写，自己建出 bot 目录）
+    telegram.mode = "ok"
+    bun.expect(exit=0).expect(exit=0)
+    launchctl.set_default(installed=True, running=True, pid=4242)
     port = u.free_port()
     binder = grab_port_after_getme(port)
     r = client.post("/hub/api/bots", json=_hub_body(port))
