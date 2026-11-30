@@ -1187,6 +1187,9 @@ def lay_down(fields, port_check=None, place_skills=False):
         made.append((_MADE_FILE, yml))
         if port_check is None:
             _check_port(fields["port"], skip=bot_id)   # R4：A 段那次 bind 试探到这里已经有窗口
+            # 新 bot 此刻还没启动，在听这个端口的只可能是本机别的进程：放过去它就起不来也不报原因
+            if _listening(fields["port"]):
+                raise HubError(409, "port_in_use", "端口 %d 已被本机其它进程监听" % fields["port"])
         else:
             port_check()
     except BaseException:
