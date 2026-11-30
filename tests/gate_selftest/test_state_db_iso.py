@@ -247,23 +247,68 @@ def test_对照_去掉总闸的改道后_探针真的会写到仓库根_证明�
     assert "仓库根 state.db 在会话期间变了" in out      # 兜底同时报出来
 
 
-def test_对照_仓库根state_db是指向仓库外的软链且总闸改道失效_建表夹具拒绝执行且外部真库不动(repo, tmp_path):
-    """生产树布局：仓库根 state.db 是软链，指向仓库外的真库。夹具的保险不能被软链绕过。"""
+def test_对照_仓库根state_db是指向仓库外真库的软链且总闸改道失效_建表夹具拒绝执行且外部真库不动(repo, tmp_path):
+    """生产树布局：仓库根 state.db 是软链，指向仓库外的真 SQLite 库。夹具的保险不能被软链绕过。
+
+    外部库是真库（有哨兵表）：保险一旦放行，db.init() 会在里面建表、转 WAL，哈希必变，
+    -wal/-shm 也会出现；换成垃圾字节就测不出这些。拒绝信息只认运行时才有的内容
+    （新保险的报错文案与副本里的 state.db 路径），不靠 traceback 里的源码行。
+    """
+    import sqlite3
     outside = tmp_path / "outside-real.db"
-    outside.write_bytes(b"pretend this is the real database")
-    os.symlink(str(outside), str(repo / "state.db"))
-    before = hashlib.sha256(outside.read_bytes()).hexdigest(), outside.stat().st_mtime_ns
+    conn = sqlite3.connect(str(outside))
+    conn.execute("CREATE TABLE sentinel (k TEXT)")
+    conn.execute("INSERT INTO sentinel VALUES ('keep-me')")
+    conn.commit()
+    conn.close()
+    link = repo / "state.db"
+    os.symlink(str(outside), str(link))
+    before = hashlib.sha256(outside.read_bytes()).hexdigest()
     conftest = repo / "tests" / "conftest.py"
     text = conftest.read_text(encoding="utf-8")
     needle = '"BOTLIFE_STATE_DB": os.path.join(base, "state.db"),'
     assert text.count(needle) == 1
     conftest.write_text(text.replace(needle, ""), encoding="utf-8")
     for target in ("tests/acceptance/moments_same_kind", "tests/acceptance/provider_hub/test_compat.py"):
-        code, out = _pytest(repo, target, "-x")
+        code, out = _pytest(repo, target, "-x", "--tb=line")
         assert code != 0, out
-        assert "拒绝建表" in out, out
-        assert (hashlib.sha256(outside.read_bytes()).hexdigest(), outside.stat().st_mtime_ns) == before, \
-            "%s：外部真库被动了" % target
+        assert "不在总闸会话目录或 pytest 临时目录之下" in out, "%s：没看到白名单保险的报错\n%s" % (target, out)
+        assert str(link) in out, "%s：报错里没带出被拒绝的 DB_PATH\n%s" % (target, out)
+        assert hashlib.sha256(outside.read_bytes()).hexdigest() == before, "%s：外部真库被动了" % target
+        assert not (tmp_path / "outside-real.db-wal").exists() and not (tmp_path / "outside-real.db-shm").exists(), \
+            "%s：外部真库旁边出现了 -wal/-shm，说明有人打开并写了它" % target
+
+
+@pytest.mark.parametrize("where", ["tests/acceptance/moments_same_kind", "tests/acceptance/provider_hub"])
+def test_子进程_保险函数_清掉总闸标记后拒绝_白名单内放行_白名单外拒绝(repo, where):
+    """直接调保险函数（两份各测一次）：没有总闸标记 -> fail；有标记时 tmp 内放行、tmp 外 fail。"""
+    probe = (
+        "import sys\n"
+        "import pytest\n\n\n"
+        "def _find_guard(config):\n"
+        "    for plugin in config.pluginmanager.get_plugins():\n"
+        "        fn = getattr(plugin, '_assert_db_path_is_temp', None)\n"
+        "        if fn is not None:\n"
+        "            return fn\n"
+        "    import test_compat\n"
+        "    return test_compat._assert_db_path_is_temp\n\n\n"
+        "def test_无总闸标记_拒绝(request, tmp_path_factory, tmp_path, monkeypatch):\n"
+        "    fn = _find_guard(request.config)\n"
+        "    monkeypatch.delattr(sys, '_dsh_bot_test_gate')\n"
+        "    with pytest.raises(pytest.fail.Exception) as e:\n"
+        "        fn(str(tmp_path / 'state.db'), tmp_path_factory)\n"
+        "    assert '取不到总闸会话目录' in str(e.value)\n\n\n"
+        "def test_白名单内放行(request, tmp_path_factory, tmp_path):\n"
+        "    _find_guard(request.config)(str(tmp_path / 'state.db'), tmp_path_factory)\n\n\n"
+        "def test_白名单外拒绝(request, tmp_path_factory):\n"
+        "    with pytest.raises(pytest.fail.Exception) as e:\n"
+        "        _find_guard(request.config)('/nonexistent-dir/state.db', tmp_path_factory)\n"
+        "    assert '不在总闸会话目录或 pytest 临时目录之下' in str(e.value)\n"
+    )
+    (repo / where / "test_selftest_guard_probe.py").write_text(probe, encoding="utf-8")
+    code, out = _pytest(repo, where + "/test_selftest_guard_probe.py", "--tb=short")
+    assert code == 0, out
+    assert _tally(out) == {"passed": 3}, out
 
 
 # ------------------------------------------------------------------ 第 4 条：子目录自己钉的以子目录为准

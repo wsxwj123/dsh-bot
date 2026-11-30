@@ -50,6 +50,12 @@ def _assert_db_path_is_temp(db_path, tmp_path_factory):
 
     不能只比「是否在仓库目录内」：生产树的仓库根 state.db 是指向仓库外真库的软链，realpath
     会解析到仓库外而被放行。取不到总闸目录也拒绝。
+
+    前提：pytest 的 --basetemp 不得指向仓库、真库所在目录或它们的上级，否则白名单里的
+    「pytest 临时目录」会把它们一并放行。
+
+    同一份判定在两处各写了一遍（不合并）：本函数与 tests/acceptance/provider_hub/test_compat.py 里的
+    `_assert_db_path_is_temp`，改一处要同改另一处。
     """
     gate = getattr(sys, "_dsh_bot_test_gate", None)
     gate_dir = gate.get("dir") if isinstance(gate, dict) else None
