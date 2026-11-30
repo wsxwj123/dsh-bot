@@ -9,6 +9,9 @@ from ip_cli import (ANGLE_WORDS, CLOSEUP_WORDS, DYNAMIC_WORDS, EXPLICIT_LOCAL_WO
                     hits, params_of, positive_prompt, require_payload, run_cli, tmpdir)
 
 
+WORD_OF = {"Upper-body selfie": "upper-body", "Medium shot, she smiles": "medium shot"}
+
+
 def _prompt_sent(prompt, config=None):
     with Stub() as stub:
         rc, _, err = run_cli(tmpdir(), prompt=prompt, config=config, stub_url=stub.url)
@@ -43,11 +46,12 @@ def test_正文已写特写_不再注入全身景别():
     assert not hits(sent, FULL_BODY_WORDS), "用户要特写却被塞了全身：%r" % sent
 
 
-def test_正文已写upper_body_仍注入全身且剥离非全身词():
-    """BRIEF 2026-08-23：upper body / medium shot 不再是用户明确局部。"""
+def test_正文已写upper_body_不再强制全身且保留原词():
+    """现行行为（5baf9c1 同步权威版脚本）：正文已写 upper body 等非全身景别时，
+    不再强制改成全身，用户写的景别词原样保留。"""
     sent, _, _ = _prompt_sent("upper body, she is smiling")
-    assert hits(sent, FULL_BODY_WORDS), "upper body 不应放行，必须强制全身：%r" % sent
-    assert not hits(sent, NON_FULL_BODY_WORDS), "非全身词应从最终提示词剥离：%r" % sent
+    assert not hits(sent, FULL_BODY_WORDS), "upper body 不应再被强制全身：%r" % sent
+    assert hits(sent, NON_FULL_BODY_WORDS) == ["upper body"], "用户写的 upper body 应保留：%r" % sent
 
 
 @pytest.mark.parametrize("prompt", [
@@ -67,11 +71,11 @@ def test_明确局部词_不注入全身(prompt):
     "Upper-body selfie",
     "Medium shot, she smiles",
 ])
-def test_常见中景写法_仍强制全身并剥离非全身词(prompt):
-    """即使正文写了 upper body / medium shot，默认仍要全身。"""
+def test_常见中景写法_不再强制全身且保留原词(prompt):
+    """现行行为（5baf9c1）：正文写了 upper body / medium shot，不注入 full body，原词保留。"""
     sent, _, _ = _prompt_sent(prompt)
-    assert hits(sent, FULL_BODY_WORDS), "非全身词不应放行，必须注入 full body：%r" % sent
-    assert not hits(sent, NON_FULL_BODY_WORDS), "非全身词应被处理/剥离：%r" % sent
+    assert not hits(sent, FULL_BODY_WORDS), "中景写法不应再被强制全身：%r" % sent
+    assert hits(sent, NON_FULL_BODY_WORDS) == [WORD_OF[prompt]], "用户写的景别词应保留：%r" % sent
 
 
 def test_中文特写_保留局部且不注入全身():
@@ -80,10 +84,10 @@ def test_中文特写_保留局部且不注入全身():
     assert not hits(sent, FULL_BODY_WORDS), "中文特写不应再被强制全身：%r" % sent
 
 
-def test_中文上半身_仍强制全身并剥离非全身词():
+def test_中文上半身_不再强制全身且保留原词():
     sent, _, _ = _prompt_sent("上半身，她正在微笑")
-    assert hits(sent, FULL_BODY_WORDS), "‘上半身’不是明确局部，应强制全身：%r" % sent
-    assert not hits(sent, NON_FULL_BODY_WORDS), "中文非全身词应被处理/剥离：%r" % sent
+    assert not hits(sent, FULL_BODY_WORDS), "‘上半身’应放行，不再强制全身：%r" % sent
+    assert sent.endswith("上半身, 她正在微笑"), "中文非全身词应原样保留：%r" % sent
 
 
 def test_正文已写角度_不再注入别的角度词():
