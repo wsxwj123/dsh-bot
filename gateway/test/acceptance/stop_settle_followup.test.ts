@@ -5,7 +5,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { FAKE_ACP, FRIEND, Gateway, OWNER, chatPrompts, dshStarts, inboundRow, lifecycle, makeBot, q, sleep, until, waitSentText, warmUp, withBot, type BotEnv, type Ctx } from './_acc'
+import { FAKE_ACP, FRIEND, Gateway, OWNER, chatPrompts, dshStarts, inboundRow, lifecycle, q, sleep, until, warmUp, withBot, type BotEnv, type Ctx } from './_acc'
 
 setDefaultTimeout(90_000)
 
