@@ -2771,6 +2771,9 @@ def _recheck_port(port, bot_id):
     """落盘之后再查一次端口（新建页 R4 的同款复查，只看本系统）。抛出来 ``lay_down`` 会先回滚再往外抛。"""
     if _port_in_use(port, bot_id, _own_bots()):
         raise _invalid("端口 %d 刚被别的 bot 占了，没有新建" % port)
+    # 新 bot 此刻还没启动，在听的只可能是本机别的进程（A 段 bind 试探之后才抢上的）
+    if hub_addbot._listening(port):
+        raise _invalid("端口 %d 刚被本机其它进程占用，没有新建" % port)
 
 
 def _token_owner(telegram_id, bots):
