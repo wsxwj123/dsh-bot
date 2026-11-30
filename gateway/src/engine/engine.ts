@@ -116,6 +116,8 @@ const STOP_SETTLE_RESERVE_MS = 1_000
 /** 停 dsh 每一段等待（关输入后、SIGTERM 后）的上下限：上限即 DshProcess.stop 的缺省值 */
 const DSH_STOP_GRACE_MS = 5_000
 const STOP_DSH_MIN_GRACE_MS = 200
+/** 网关正在停止：ensureDsh 不再拉起 dsh。调用方按"停用"结束，不算启动失败、不进退避 */
+class EngineStopping extends Error { constructor() { super('gateway stopping, dsh not started') } }
 
 type ActiveTurn = {
   turnId: number
@@ -245,6 +247,8 @@ export class Engine {
   private stopping = false
   /** 停止时等到点仍有轮没结束：这些轮交给停止收尾（settleOnStop），回合代码此后不再写它们的结束结果 */
   private handedToStopSettle = false
+  /** 停止期间有回复段被 sender.halt 拦下的回合串（root_id）：一段都没送达时入站放回队列、段作废（runBatch 里用） */
+  private readonly replyHaltedRoots = new Set<number>()
   private noticeAt = new Map<string, number>()
   /** 线路不通时攒着的主人通知（outage-delivery）：只在内存，断线期间重启就丢 */
   private readonly heldNotices = new HeldNotices(20)
@@ -582,6 +586,7 @@ export class Engine {
     const sending = this.sender.send({ chatId: target, turnId: at.turnId, callSeq: at.replyCalls, text, files, replyTo, skipTexts: already, skipFiles, voice, voiceTexts, ...(cross ? { logChat: maskChatId(target) } : {}) })
       .then(results => {
         const d = describeResults(results)
+        if (!cross && results.some(r => r.halted)) this.replyHaltedRoots.add(at.rootId)
         // 跨聊天送达不算「回复了当前聊天」：不累加当前轮的已回复计数，也不清沉默标记
         if (!cross) {
           at.delivered += d.delivered
@@ -1193,11 +1198,14 @@ export class Engine {
     // "提示词变了没"，漏掉人设/路由变更的换段与交接摘要（CI Windows 慢启动窗口里抓到的竞态）。
     if (this.dshStarting) return this.dshStarting
     if (this.dsh.running) return
+    // 正在停止：dsh 已不在（或即将被停），不再拉起
+    if (this.stopping) throw new EngineStopping()
     const wait = this.dshNextTryAt - Date.now()
     if (wait > 0) throw new Error(`dsh restart backoff ${wait}ms`)
     this.dshStarting = (async () => {
       try {
         await this.reaping
+        if (this.stopping) throw new EngineStopping()
         if (!existsSync(this.personaPath())) throw new Error(`persona file missing: ${this.personaPath()}`)
         const input = this.patchInput()
         await this.dsh.start(this.dshSpec())
@@ -1210,6 +1218,7 @@ export class Engine {
         this.dshBackoff.reset()
         this.dshFailures = 0
       } catch (e) {
+        if (e instanceof EngineStopping) throw e
         this.dshFailures++
         this.dshNextTryAt = Date.now() + this.dshBackoff.next()
         this.log.error('dsh.start_failed', { err: safeError(e), failures: this.dshFailures })
@@ -1281,6 +1290,8 @@ export class Engine {
       await this.handleCommand(pending[0]!)
       pending = this.ledger.pendingFor(chatId)
     }
+    // 下面每个 await 之后都看一眼：已交给停止收尾就直接退出，不拉起 dsh、不开轮，入站原样留在 pending
+    if (this.handedToStopSettle) return 0
     const cut = pending.findIndex(p => p.kind === 'command')
     let raw = cut >= 0 ? pending.slice(0, cut) : pending
     // 导演点名排队太久才轮到（场已经散了）：不交给模型，标成已处理（约定 v1.2 5.12.3）；同批别的消息照常
@@ -1294,17 +1305,23 @@ export class Engine {
     if (raw.length === 0) return 0
     // 语音转写、图片下载：放在这里做（每个聊天自己排队），不卡收消息和别的聊天
     const batch = await this.media.prepare(raw)
+    if (this.handedToStopSettle) return 0
     try {
       await this.ensureDsh()
-    } catch {
+    } catch (e) {
+      // 正在停止不拉起 dsh：不算失败，入站留在 pending，下次启动再处理
+      if (e instanceof EngineStopping) return 0
       return Math.max(1_000, this.dshNextTryAt - Date.now())
     }
+    if (this.handedToStopSettle) return 0
     // 新建供应商后马上切过来再发消息：这一轮的供应商还不在运行中的 dsh 里，先补重启（方案 3.2 第 3 条）
     await this.restartForRouteIfNeeded(this.brain.provider).catch(e => this.log.warn('dsh.restart_for_route_failed', { err: safeError(e) }))
+    if (this.handedToStopSettle) return 0
     // 挂断后转来的电话记录（只在私聊）：不管这一轮由什么引起都带上。在判断换段之前取，好把它一起算进这一轮的大小
     const held = isGroupChat(chatId) ? [] : this.takeHeld(chatId)
     // 新消息（连同要带的电话记录）一进来就会超预算：先换段再处理
     await this.maybeRoll(chatId, [...batch, ...held])
+    if (this.handedToStopSettle) return 0
     // 私聊回合先计划群近况（含附图），群图通道再跳过它认领过的行和已读过的图；
     // 两边的水位都只算好、不落盘，由 runBatch 在首次内容 prompt 成功后统一写。
     const recap = !isGroupChat(chatId) && batch.some(r => r.kind === 'user') ? this.planGroupRecap(chatId) : null
@@ -1420,6 +1437,15 @@ export class Engine {
         this.ledger.finishTurn(turn.id, 'ok', { stopReason: outcome.stopReason, usedTokens: outcome.used })
         if (done) { this.ledger.settleInbound(ids, 'done'); return 0 }
         if (linkLost) { this.ledger.settleInbound(ids, 'done', LINK_LOST_NOTE); return 0 }
+        // 停止期间回复被拦下、一段都没送达：模型回过，只是没发出去。入站放回队列（停用不算失败，不记尝试），
+        // 段作废：被拦下的回复已进 dsh 历史，下次开新段、用账本补前情，免得模型以为已经回过（同停止收尾里 sent 轮的规则）
+        if (this.replyHaltedRoots.delete(rootId)) {
+          this.log.info('turn.reply_halted', { turn: turn.id })
+          this.abandonSegment(seg, 'reply halted by stop')
+          this.loaded.delete(seg.session_id ?? '')
+          this.ledger.requeueInbound(ids, { countAttempt: false })
+          return 0
+        }
         if (!nudgedNoAction) { nudgedNoAction = true; kind = 'nudge'; blocks = [NUDGE_NO_ACTION]; continue }
         this.log.warn('turn.no_reply', { turn: turn.id })
         this.ledger.settleInbound(ids, 'done', 'model neither replied nor chose silence')

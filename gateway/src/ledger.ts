@@ -324,10 +324,11 @@ export class Ledger {
     const q = this.db.query(`UPDATE inbound SET state = ?, note = COALESCE(?, note) WHERE id = ?`)
     this.tx(() => { for (const id of ids) q.run(state, note ?? null, id) })
   }
-  /** 放回队列重来（崩溃后），记一次尝试 */
-  requeueInbound(ids: number[]): void {
-    const q = this.db.query(`UPDATE inbound SET state = 'pending', turn_id = NULL, attempts = attempts + 1 WHERE id = ?`)
-    this.tx(() => { for (const id of ids) q.run(id) })
+  /** 放回队列重来：缺省记一次尝试（崩溃后）；countAttempt:false 不记（停用不算失败） */
+  requeueInbound(ids: number[], o: { countAttempt?: boolean } = {}): void {
+    const q = this.db.query(`UPDATE inbound SET state = 'pending', turn_id = NULL, attempts = attempts + ? WHERE id = ?`)
+    const inc = o.countAttempt === false ? 0 : 1
+    this.tx(() => { for (const id of ids) q.run(inc, id) })
   }
 
   // ─── segments ───

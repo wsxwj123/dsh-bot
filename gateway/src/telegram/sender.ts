@@ -19,6 +19,8 @@ export type PartResult = {
   retryAfterSec?: number
   /** 这一段肯定没发出（线路不通被拦下，或连接前就失败、重试用完），账本记 unsent；只和 state:'failed' 一起出现 */
   linkDown?: boolean
+  /** 网关正在停止、这一段被拦下没发（sender.halt 之后）；只和 state:'skipped' 一起出现 */
+  halted?: boolean
 }
 
 /** 没发出去那一段的说明（/v1/send 的 parts[i].reason 也用它） */
@@ -210,7 +212,7 @@ export class Sender {
         const ti = item.kind === 'text' ? textIdx++ : -1
         if (this.halted) {
           this.log.info('send.halted', { chat: logChat, part: i + 1 })
-          results.push({ index: i + 1, kind: item.kind, state: 'skipped', reason: '网关正在停止' })
+          results.push({ index: i + 1, kind: item.kind, state: 'skipped', reason: '网关正在停止', halted: true })
           continue
         }
         if (stopAfter) { results.push({ index: i + 1, kind: item.kind, state: 'skipped', reason: '被 Telegram 限流', retryAfterSec: stopAfter.retryAfterSec }); continue }
