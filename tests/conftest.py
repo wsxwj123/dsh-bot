@@ -11,7 +11,7 @@ HOME，假 HOME 拦不住它；plist 文件删掉以后 launchd 也不会自己�
 所以规矩反过来定：**默认就是拦死的**，要用假件的目录自己覆盖，别指望每个目录各自记得换。
 依据是 `.devflow/INTERFACE-新系统bot运维.md` §1「环境接缝」那张表。
 
-本文件做的六件事
+本文件做的七件事
 ----------------
 1. 导入期（模块顶层，早于任何用例、任何子目录 conftest）把 `HUB_LAUNCHCTL`、`HUB_BUN`
    指向「毒丸」：一个可执行文件，被调用时把 argv 追加到会话级记录文件，然后以 97 退出，
@@ -30,6 +30,13 @@ HOME，假 HOME 拦不住它；plist 文件删掉以后 launchd 也不会自己�
    结束时多出任何一个，整场以失败退出并列出多出来的标签。
 6. 没有 launchctl 的机器（Linux、Windows 的 CI）上第 5 条自动跳过，其余照常。只用标准库
    与 pytest，没有新依赖。
+7. `BOTLIFE_STATE_DB` 也改道：`db.py` 在导入期把它读成 `DB_PATH`，没设就落到仓库根的
+   `state.db`。会话级的值指到总闸目录下的 `state.db`，导入 `db` 的目录（例如
+   `acceptance/moments_same_kind`）读写的是临时库，不碰仓库根那个文件；每条用例前换成该用例
+   专属的路径（子进程按用例隔离）。子目录夹具自己再钉的，以子目录的为准。
+   会话开始、结束各取一次仓库根 `state.db`（含 `-wal`、`-shm`）的存在性、大小、修改时间，
+   前后不一致就在总结里报一行含「state.db」的提示（只提示，不改退出码：这个文件在开发机上
+   可能被别的进程合法使用，提示足以让人去查是哪条用例绕过了总闸）。
 
 本文件自己唯一会执行的系统命令是只读的 `/bin/launchctl list`（第 5 条）。
 
@@ -55,6 +62,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -70,6 +78,10 @@ REFUSING_TELEGRAM_BASE = "http://127.0.0.1:1"
 #: 只给总闸自测用：把第 5 条取快照的 launchctl 换成假的只读程序。只会被以 `list` 调用。
 SNAPSHOT_OVERRIDE_ENV = "DSH_TEST_GATE_SNAPSHOT_LAUNCHCTL"
 LABEL_PREFIX = "com.dsh-bot."
+#: 仓库根（本文件在 <仓库根>/tests/ 下）。db.py 没设 BOTLIFE_STATE_DB 时会把库建在这里。
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+#: 会话兜底盯着的三个文件：库本体与 WAL 模式的两个旁路文件
+STATE_DB_FILES = ("state.db", "state.db-wal", "state.db-shm")
 #: 改道到临时目录的目录类接缝（§1）
 DIR_SEAMS = ("HUB_LAUNCHAGENTS_DIR", "DSH_BOT_HOME", "HUB_CONFIGS_DSH_DIR", "HUB_CHANNELS_DIR",
              "HUB_CONFIGS_DIR")
@@ -216,6 +228,9 @@ def _boot():
         "extra_labels": [],
         "missing_labels": [],
         "inherited_cleared": [],
+        "state_db_start": None,
+        "state_db_end": None,
+        "state_db_changes": [],
     }
     setattr(sys, _STATE_ATTR, st)
     atexit.register(_cleanup, gate_dir, os.getpid())
@@ -243,9 +258,12 @@ def route_env(base):
         # 旧系统配置根，默认是仓库里的 configs/
         "HUB_CONFIGS_DIR": os.path.join(base, "configs-legacy"),
         "HUB_TELEGRAM_API_BASE": REFUSING_TELEGRAM_BASE,
+        # db.py 导入期读它定死 DB_PATH；不改道就会读写仓库根的 state.db
+        "BOTLIFE_STATE_DB": os.path.join(base, "state.db"),
     }
     for key in DIR_SEAMS:
         os.makedirs(env[key], exist_ok=True)
+    os.makedirs(base, exist_ok=True)
     os.environ.update(env)
     return env
 
@@ -412,8 +430,29 @@ def snapshot_labels():
     return labels
 
 
+def snapshot_state_db():
+    """仓库根 state.db 及 -wal、-shm 的指纹：{文件名: None（不存在）或 (大小, 修改时间ns)}。"""
+    out = {}
+    for name in STATE_DB_FILES:
+        try:
+            st = os.stat(os.path.join(REPO_ROOT, name))
+        except OSError:
+            out[name] = None
+        else:
+            out[name] = (st.st_size, st.st_mtime_ns)
+    return out
+
+
+def _describe_state_db(fp):
+    if fp is None:
+        return "不存在"
+    return "大小 %d 字节、修改时间 %s" % (
+        fp[0], time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(fp[1] / 1e9)))
+
+
 def pytest_sessionstart(session):
     _GATE["labels_start"] = snapshot_labels()
+    _GATE["state_db_start"] = snapshot_state_db()
 
 
 @pytest.hookimpl(trylast=True)
@@ -424,6 +463,10 @@ def pytest_sessionfinish(session, exitstatus):
     if start is not None and end is not None:
         _GATE["extra_labels"] = sorted(end - start)
         _GATE["missing_labels"] = sorted(start - end)
+    _GATE["state_db_end"] = snapshot_state_db()
+    s0, s1 = _GATE["state_db_start"], _GATE["state_db_end"]
+    if s0 is not None:
+        _GATE["state_db_changes"] = [(n, s0[n], s1[n]) for n in STATE_DB_FILES if s0[n] != s1[n]]
     if _GATE["extra_labels"] or _GATE["orphans"]:
         if session.exitstatus in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED):
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
@@ -446,6 +489,25 @@ def _session_problem_lines():
             lines.append("  %s：" % where)
             lines += ["    %s" % format_call(rec) for rec in recs]
     return lines
+
+
+def _state_db_lines():
+    lines = []
+    for name, before, after in _GATE["state_db_changes"]:
+        lines.append("测试总闸：仓库根 %s 在会话期间变了（会话前 %s；会话后 %s）。" % (
+            name, _describe_state_db(before), _describe_state_db(after)))
+    if lines:
+        lines.append("  state.db 本该由总闸改道到临时目录，有用例绕过总闸、直接动了仓库根的这个文件，"
+                     "需要找出是哪条用例（常见原因：用例自己把 BOTLIFE_STATE_DB 删了或改成了仓库路径，"
+                     "或子进程没带这个变量）。本项只提示，不改退出码。")
+    return lines
+
+
+def _state_db_status_line():
+    if _GATE["state_db_start"] is None or _GATE["state_db_end"] is None:
+        return "state.db 兜底：跳过（没取到会话前后的状态）"
+    return "state.db 兜底：仓库根 state.db（含 -wal、-shm）会话前后%s" % (
+        "有变化，见下" if _GATE["state_db_changes"] else "没有变化")
 
 
 def _snapshot_status_line():
@@ -478,6 +540,9 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         for nodeid, when, recs in hits:
             tr.write_line("  [%s] %s（%d 次）" % (when, nodeid, len(recs)))
     for line in _session_problem_lines():
+        tr.write_line(line, red=True)
+    tr.write_line(_state_db_status_line(), red=bool(_GATE["state_db_changes"]))
+    for line in _state_db_lines():
         tr.write_line(line, red=True)
     if _GATE["missing_labels"]:
         tr.write_line("注意：会话期间少了这些标签（不判失败，可能是你自己停的；不是的话要查）：%s"
