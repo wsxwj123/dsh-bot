@@ -2160,7 +2160,7 @@ export class Engine {
   }
 
   /**
-   * 可选模型（/model 命令、GET /v1/model、向导共用的唯一出口）：dsh 回报的清单，再按网关此刻已读到的
+   * 可选模型（/model 命令、GET /v1/model 共用；向导的自建供应商切换列表另取 providers.json 全量，未经此过滤）：dsh 回报的清单，再按网关此刻已读到的
    * providers.json 过滤自建供应商——dsh 等空闲才重启，重启前它报的还是启动时的旧路由。
    */
   private async modelChoicesNow(): Promise<ModelChoice[]> {
