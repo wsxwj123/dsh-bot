@@ -1898,6 +1898,13 @@ export class Engine {
     // /clear 走 closeSegment（没有活动段时也不经过 rollSegment），这里单独清一次水位；
     // 群聊里 /clear@bot 的 chatId 是群 id，四个键一起清正好覆盖群侧的 group_images 和 dm_recap
     await this.resetCrossChatWatermarks(chatId)
+    // 清空也清掉这个聊天里还挂着的电话记录：否则下一条消息会把清空前的通话内容带进新会话。只按本 chatId 查，
+    // 群聊里的 /clear@bot 不会动私聊里挂着的记录
+    const held = this.ledger.heldFor(chatId)
+    if (held.length) {
+      this.ledger.settleInbound(held.map(r => r.id), 'dropped', 'cleared')
+      this.log.info('call.context_cleared', { chat: chatId, dropped: held.length })
+    }
     const seg = this.ledger.activeSegment(chatId)
     if (seg) {
       try {
