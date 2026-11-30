@@ -109,7 +109,9 @@ def test_A10b_仓库里的plist与任务XML模板不含凭据变量():
     creds = ("HUB_ACCESS_PASSWORD", "CLIPROXY_MGMT_KEY", "CLIPROXY_API_KEY")
     bad = []
     for p in list(REPO_ROOT.glob("**/*.plist")) + list(REPO_ROOT.glob("**/*.xml")):
-        if ".git" in p.parts or "node_modules" in p.parts:
+        # .devflow 是本地过程档案（测试框架报告等，不进公开仓），里面的 junit 报告会原样记下
+        # 测试用例名与断言文本，含这几个变量名不等于模板泄密
+        if ".git" in p.parts or "node_modules" in p.parts or ".devflow" in p.parts:
             continue
         t = p.read_text(encoding="utf-8", errors="replace")
         if any(c in t for c in creds):
