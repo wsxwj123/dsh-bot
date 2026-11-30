@@ -757,6 +757,8 @@ export class Engine {
     if (!at) return { text: '这一轮已经结束。', isError: true }
     if (at.mode === 'summary') return LOCKED
     if (this.ledger.deliveredInChain(at.rootId) > 0) return { text: '这一轮你已经回复过对方了，不需要再调用 stay_silent，直接结束这一轮就好。' }
+    // 网关正在停止、这一串的回复已被拦下：不算"选择不回"（不记沉默），入站随后按被拦下放回队列
+    if (this.sender.isHalted && this.replyHaltedRoots.has(at.rootId)) return { text: '网关正在停止，直接结束这一轮即可。' }
     const reason = typeof args.reason === 'string' ? args.reason : ''
     this.ledger.markSilent(at.turnId, reason || '(未写原因)')
     at.silent = true
@@ -1371,6 +1373,8 @@ export class Engine {
       if (e instanceof AcpExited || !this.dsh.running) return 1_000
       return 5_000
     }
+    // 正在停止：不开新轮（下面还会消耗提示），入站仍在 pending
+    if (this.stopping || this.handedToStopSettle) return 0
     const prevTs = this.ledger.previousUserTs(chatId, batch[0]!.id)
     // 新会话的第一轮：前情（如果有）后面加一句提醒，和新消息分成两个内容块（real-03 与真机验收里新会话第一轮偶尔不用 reply）
     const head = this.ledger.segmentTurnCount(seg.id) === 0 ? [seed ? `${seed}\n${NEW_SEGMENT_HINT}` : NEW_SEGMENT_HINT] : seed ? [seed] : []
@@ -1454,6 +1458,8 @@ export class Engine {
         this.log.info('turn.reply_halted', { turn: turn.id, outcome: outcome.type })
         this.abandonSegment(seg, 'reply halted by stop')
         this.loaded.delete(seg.session_id ?? '')
+        // 本轮取走的承诺提示写回，下次处理时再带（新记忆提示的水位跟着作废的段走，不回退）
+        if (commitHints.length) this.ledger.setMeta(`hints:${chatId}`, JSON.stringify([...commitHints, ...this.pendingHints(chatId)]))
         // 本串更早的轮已把电话记录记成看过：会话作废后新段的前情不含它，改回待带
         if (heldSettled) this.ledger.settleInbound(held.map(r => r.id), 'held', 'call context unseen (segment abandoned by stop)')
         this.ledger.requeueInbound(ids, { countAttempt: false })
@@ -1830,8 +1836,6 @@ export class Engine {
    */
   async rollSegment(chatId: string, seg: SegmentRow, reason: string, focus?: string, o?: { inSessionMs?: number; skipInSession?: boolean }): Promise<{ how: 'in-session' | 'ledger' | 'none' | 'crashed'; chars: number; summary: string | null }> {
     this.log.info('segment.roll_start', { chat: chatId, segment: seg.id, reason, used: seg.used_tokens, budget: this.budgetFor(seg) })
-    // 换段 = 丢掉上下文：四个跨聊天水位一起清，下一条消息重新注入群近况/群图/私聊近况
-    await this.resetCrossChatWatermarks(chatId)
     const got: { summary: string | null; how: 'in-session' | 'ledger' | 'none' } = { summary: null, how: 'none' }
     let crashed = false
     const acquire = async (): Promise<void> => {
@@ -1850,15 +1854,23 @@ export class Engine {
       if (got.summary) got.how = 'ledger'
     }
     // 写摘要最多等 inSessionMs（跨供应商换段用 provider_switch_summary_ms）：超时就不等了，直接用账本流水开新会话
-    if (o?.inSessionMs && o.inSessionMs > 0) {
-      const p = acquire()
-      // 超时后才失败（例如正在停止抛 EngineStopping）：已没有人等它，接住免得成为未处理拒绝
-      p.catch(() => {})
-      const res = await Promise.race([p.then(() => 'done' as const), sleep(o.inSessionMs).then(() => 'timeout' as const)])
-      if (res === 'timeout') this.log.warn('segment.summary_timeout', { chat: chatId, segment: seg.id, reason, limit_ms: o.inSessionMs })
-    } else {
-      await acquire()
+    try {
+      if (o?.inSessionMs && o.inSessionMs > 0) {
+        const p = acquire()
+        // 超时后才失败（例如正在停止抛 EngineStopping）：已没有人等它，接住免得成为未处理拒绝
+        p.catch(() => {})
+        const res = await Promise.race([p.then(() => 'done' as const), sleep(o.inSessionMs).then(() => 'timeout' as const)])
+        if (res === 'timeout') this.log.warn('segment.summary_timeout', { chat: chatId, segment: seg.id, reason, limit_ms: o.inSessionMs })
+      } else {
+        await acquire()
+      }
+    } catch (e) {
+      // 正在停止：段不关、水位不清（下次启动再换段）；别的失败调用方会关段，水位照旧清
+      if (!(e instanceof EngineStopping)) await this.resetCrossChatWatermarks(chatId)
+      throw e
     }
+    // 换段 = 丢掉上下文：四个跨聊天水位一起清，下一条消息重新注入群近况/群图/私聊近况
+    await this.resetCrossChatWatermarks(chatId)
     if (crashed) return { how: 'crashed', chars: 0, summary: null }
     if (got.summary) this.ledger.setSegmentSummary(seg.id, got.summary)
     this.ledger.closeSegment(seg.id, 'closed', reason)

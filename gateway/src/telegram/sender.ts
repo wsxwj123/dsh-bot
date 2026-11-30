@@ -381,7 +381,7 @@ export function describeResults(results: PartResult[]): { text: string; delivere
   // 线路不通没发出的段由程序在恢复后提醒补发：模型此刻重发只会再被拦下，说"已经发了"更是错的
   if (lost.length) lines.push('Telegram 线路不通，没有发出去，对方没看到；不要再用 reply 重发，也别说已经发了；恢复后程序会提醒你补。')
   // 网关正在停止被拦下的段：现在重发也会被拦下，重启后程序会重新处理这条消息
-  if (halted.length) lines.push('网关正在停止，这些段没发出，对方没看到；不要再用 reply 重试，也别说已经发了。')
+  if (halted.length) lines.push('网关正在停止，这些段没发出，对方没看到；不要再用 reply 重试，也别说已经发了，直接结束这一轮。')
   if (bad.length > lost.length + halted.length) lines.push(lost.length ? '其余未送达的段（不是线路原因）对方也没有看到，已送达的段不要重复。' : '未送达的段对方没有看到。需要的话可以稍后用 reply 补发，已送达的段不要重复。')
   else if (!bad.length) lines.push(DONE_HINT)
   return { text: lines.join('\n'), delivered: sent.length + amb.length, isError: bad.length > 0 && sent.length + amb.length === 0 }
