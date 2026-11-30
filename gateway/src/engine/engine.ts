@@ -687,6 +687,11 @@ export class Engine {
     const action = str(args.action) ?? 'list'
     if (action === 'list') return this.stickers.list(args)
     if (action !== 'send') return { text: 'action 只能是 list 或 send。', isError: true }
+    // 网关正在停止：同 reply 的段一样拦下不发，并记进同一个判断（一段都没送达时入站放回队列）
+    if (this.sender.isHalted) {
+      this.replyHaltedRoots.add(at.rootId)
+      return { text: '网关正在停止，这条表情包没有发出去，对方没看到。', isError: true }
+    }
     at.toolsInFlight++
     try {
       return await this.stickers.send(at.chatId, at.turnId, args)
@@ -1288,6 +1293,8 @@ export class Engine {
     let pending = this.ledger.pendingFor(chatId)
     while (pending.length && pending[0]!.kind === 'command') {
       await this.handleCommand(pending[0]!)
+      // 正在停止：其余入站留在 pending（命令遇停止被放回队列时也靠这里跳出，不会反复取同一条）
+      if (this.stopping) return 0
       pending = this.ledger.pendingFor(chatId)
     }
     // 下面每个 await 之后都看一眼：已交给停止收尾就直接退出，不拉起 dsh、不开轮，入站原样留在 pending
@@ -1314,13 +1321,15 @@ export class Engine {
       return Math.max(1_000, this.dshNextTryAt - Date.now())
     }
     if (this.handedToStopSettle) return 0
+    // 正在停止：不开新轮，入站留在 pending（停止前已开始的轮在 runBatch 里照常走完）
+    if (this.stopping) return 0
     // 新建供应商后马上切过来再发消息：这一轮的供应商还不在运行中的 dsh 里，先补重启（方案 3.2 第 3 条）
     await this.restartForRouteIfNeeded(this.brain.provider).catch(e => this.log.warn('dsh.restart_for_route_failed', { err: safeError(e) }))
     if (this.handedToStopSettle) return 0
     // 挂断后转来的电话记录（只在私聊）：不管这一轮由什么引起都带上。在判断换段之前取，好把它一起算进这一轮的大小
     const held = isGroupChat(chatId) ? [] : this.takeHeld(chatId)
     // 新消息（连同要带的电话记录）一进来就会超预算：先换段再处理
-    await this.maybeRoll(chatId, [...batch, ...held])
+    if (!this.stopping) await this.maybeRoll(chatId, [...batch, ...held])
     if (this.handedToStopSettle) return 0
     // 私聊回合先计划群近况（含附图），群图通道再跳过它认领过的行和已读过的图；
     // 两边的水位都只算好、不落盘，由 runBatch 在首次内容 prompt 成功后统一写。
@@ -1355,6 +1364,7 @@ export class Engine {
       ({ seg, seed } = await this.ensureSegment(chatId, ids))
     } catch (e) {
       this.log.error('segment.prepare_failed', { chat: chatId, err: safeError(e) })
+      if (e instanceof EngineStopping) return 0
       if (e instanceof AcpExited || !this.dsh.running) return 1_000
       return 5_000
     }
@@ -1404,15 +1414,17 @@ export class Engine {
       // 不算看过、留着下一轮再带的：dsh 崩了或根本没在跑（会话作废，新会话的前情不含它）；上下文超长、历史思考被拒
       // 且马上要换段重发（下面换段后的那次重发带着同一个块，再按这条规则结算）。
       const rerolling = outcome.type === 'error' && (outcome.kind === 'context-overflow' || outcome.kind === 'thinking-history') && !recovered
-      if (!heldSettled && held.length && blocks === contentBlocks && outcome.type !== 'crashed' && !rerolling) {
-        heldSettled = true
-        this.ledger.settleInbound(held.map(r => r.id), 'done', 'call context shown')
-      }
       const { delivered, unsent } = this.ledger.chainOutcome(rootId)
       const silent = this.ledger.silentInChain(rootId)
       const done = delivered > 0 || silent
       // 一段都没送到、但有段因线路不通没发出：不是模型没回，催促和重试都没用（发不出去），交给恢复后的补发
       const linkLost = !done && unsent > 0
+      // 停止期间回复被拦下、一段都没送达、这一轮正常结束：下面放回队列并作废段（会话作废，电话记录不算看过，留待下次）
+      const haltRequeue = outcome.type === 'ok' && !done && !linkLost && this.replyHaltedRoots.has(rootId)
+      if (!heldSettled && held.length && blocks === contentBlocks && outcome.type !== 'crashed' && !rerolling && !haltRequeue) {
+        heldSettled = true
+        this.ledger.settleInbound(held.map(r => r.id), 'done', 'call context shown')
+      }
       const LINK_LOST_NOTE = 'link down, awaiting resend'
       // 已有动作之后模型回了空内容：话早已送达（或她已决定不回），模型只是照运行规则"发完就结束"。这一轮按正常结束记，不算报错
       if (outcome.type === 'error' && outcome.kind === 'empty-response' && done) {
@@ -1439,7 +1451,8 @@ export class Engine {
         if (linkLost) { this.ledger.settleInbound(ids, 'done', LINK_LOST_NOTE); return 0 }
         // 停止期间回复被拦下、一段都没送达：模型回过，只是没发出去。入站放回队列（停用不算失败，不记尝试），
         // 段作废：被拦下的回复已进 dsh 历史，下次开新段、用账本补前情，免得模型以为已经回过（同停止收尾里 sent 轮的规则）
-        if (this.replyHaltedRoots.delete(rootId)) {
+        if (haltRequeue) {
+          this.replyHaltedRoots.delete(rootId)
           this.log.info('turn.reply_halted', { turn: turn.id })
           this.abandonSegment(seg, 'reply halted by stop')
           this.loaded.delete(seg.session_id ?? '')
@@ -1494,6 +1507,7 @@ export class Engine {
             await this.rollSegment(chatId, seg, reason, undefined, { skipInSession: true })
           } catch (e) {
             if (e instanceof AcpExited) return 1_000
+            if (e instanceof EngineStopping) return 0
             this.log.error('segment.roll_failed', { chat: chatId, segment: seg.id, err: safeError(e) })
             this.ledger.closeSegment(seg.id, 'closed', `${reason} (summary failed)`)
             if (seg.session_id) this.loaded.delete(seg.session_id)
@@ -1654,7 +1668,7 @@ export class Engine {
         try {
           await this.rollSegment(chatId, seg, 'prompt-changed')
         } catch (e) {
-          if (e instanceof AcpExited) throw e
+          if (e instanceof AcpExited || e instanceof EngineStopping) throw e
           this.log.error('segment.roll_failed', { chat: chatId, segment: seg.id, err: safeError(e) })
           this.ledger.closeSegment(seg.id, 'closed', 'prompt-changed (summary failed)')
           this.loaded.delete(seg.session_id)
@@ -1674,7 +1688,7 @@ export class Engine {
           skipInSession: this.lastTurnErrored.has(chatId) || !this.identityStillExists(from),
         })
       } catch (e) {
-        if (e instanceof AcpExited) throw e
+        if (e instanceof AcpExited || e instanceof EngineStopping) throw e
         this.log.error('segment.roll_failed', { chat: chatId, segment: seg.id, err: safeError(e) })
         this.ledger.closeSegment(seg.id, 'closed', 'provider-changed (summary failed)')
         if (seg.session_id) this.loaded.delete(seg.session_id)
@@ -1788,6 +1802,8 @@ export class Engine {
     try {
       await this.rollSegment(chatId, seg, incoming.length ? 'pre-budget' : 'budget')
     } catch (e) {
+      // 正在停止、没拉起 dsh：不关段、不丢摘要，下次启动再换
+      if (e instanceof EngineStopping) return
       // 写摘要出了意外也要换段，不然会一直超预算
       this.log.error('segment.roll_failed', { chat: chatId, segment: seg.id, err: safeError(e) })
       this.ledger.closeSegment(seg.id, 'closed', 'budget (summary failed)')
@@ -1813,7 +1829,11 @@ export class Engine {
         if (r === 'crashed') { crashed = true; return } // 段已作废，下一轮开新段时用账本补写摘要
         if (r) { got.summary = r; got.how = 'in-session'; return }
       }
-      got.summary = await this.summarizeFromLedger(chatId, seg, focus).catch(e => { this.log.warn('summary.ledger_failed', { err: safeError(e) }); return null })
+      got.summary = await this.summarizeFromLedger(chatId, seg, focus).catch(e => {
+        // 正在停止、没拉起 dsh：往外抛，不关段（摘要留到下次启动再写）
+        if (e instanceof EngineStopping) throw e
+        this.log.warn('summary.ledger_failed', { err: safeError(e) }); return null
+      })
       if (got.summary) got.how = 'ledger'
     }
     // 写摘要最多等 inSessionMs（跨供应商换段用 provider_switch_summary_ms）：超时就不等了，直接用账本流水开新会话
@@ -1892,14 +1912,15 @@ export class Engine {
     if (!prev || prev.state !== 'abandoned' || prev.summary) return
     const key = `ledger_summary_tried:${prev.id}`
     if (this.ledger.getMeta(key)) return
-    this.ledger.setMeta(key, '1')
     try {
       const s = await this.summarizeFromLedger(chatId, prev)
       if (s) this.ledger.setSegmentSummary(prev.id, s)
     } catch (e) {
-      if (e instanceof AcpExited) throw e
+      // 进程没了、正在停止：没真正试过，不记"已试过"，下次再补
+      if (e instanceof AcpExited || e instanceof EngineStopping) throw e
       this.log.warn('summary.ledger_failed', { segment: prev.id, err: safeError(e) })
     }
+    this.ledger.setMeta(key, '1')
   }
 
   /** 在一个不挂任何工具的临时会话里跑一次请求，返回模型直接输出的文字，用完就关。 */
@@ -1946,6 +1967,8 @@ export class Engine {
         default: text = HELP_TEXT
       }
     } catch (e) {
+      // 正在停止、没拉起 dsh：命令没做，放回队列（不计次数），下次启动再做
+      if (e instanceof EngineStopping) { this.ledger.requeueInbound([row.id], { countAttempt: false }); this.log.info('command.deferred_by_stop', { chat: row.chat_id, name: cmd.name }); return }
       this.log.warn('command.failed', { name: cmd.name, err: safeError(e) })
       text = `【系统】/${cmd.name} 没做成：${safeError(e).slice(0, 120)}`
     }
@@ -1975,6 +1998,7 @@ export class Engine {
         await this.ensureDsh().catch(() => {})
         await this.rollSegment(chatId, seg, 'clear')
       } catch (e) {
+        if (e instanceof EngineStopping) throw e
         this.log.warn('command.clear_summary_failed', { err: safeError(e) })
         this.ledger.closeSegment(seg.id, 'closed', 'clear')
         if (seg.session_id) this.loaded.delete(seg.session_id)
@@ -2559,7 +2583,7 @@ export class Engine {
     })().finally(() => { this.restarting = null })
     await this.restarting
     // 空闲时直接拉起新进程，让新路由立刻可用（方案 3.2 第 2 条）
-    await this.ensureDsh().catch(e => this.log.warn('dsh.restart_failed', { err: safeError(e) }))
+    await this.ensureDsh().catch(e => { if (!(e instanceof EngineStopping)) this.log.warn('dsh.restart_failed', { err: safeError(e) }) })
     for (const c of this.ledger.chatsWithPending()) this.schedule(c)
   }
 

@@ -142,6 +142,8 @@ export class Sender {
   /** 网关正在停止：还没开始发的段不再发（真机 M4 问题 7：停了以后用户还陆续收到消息） */
   private halted = false
   halt(): void { this.halted = true }
+  /** 已 halt：之后的发送一律被拦下（表情包工具不经 send，靠它判断） */
+  get isHalted(): boolean { return this.halted }
 
   /**
    * 线路是通的、却有段记成了 unsent（连接前就失败、重试用完）时回调：线路不会翻转，没有"恢复"来触发补发，
