@@ -126,6 +126,8 @@ export type GatewayOpts = {
   linkDownAfterMs: number | null
   /** 线路恢复后等多久再补发（0 = 立即）；网关启动后同样等这么久。只给测试调小 */
   outageResendDelayMs: number
+  /** 停网关时等进行中的轮结束最多多久；到点仍没结束的轮在退出前收尾。须低于 launchd 的 20 秒强杀 */
+  stopWaitMs: number
 }
 
 export type BotConfig = {
@@ -293,6 +295,7 @@ function parseGateway(raw: unknown, access: Access | null): GatewayOpts {
     linkDownAfterMs: g.link_down_after_ms === undefined || g.link_down_after_ms === null || g.link_down_after_ms === '' ? null
       : msNum(g.link_down_after_ms, 0, 'gateway.link_down_after_ms', 1_000, 86_400_000),
     outageResendDelayMs: msNum(g.outage_resend_delay_ms, 30_000, 'gateway.outage_resend_delay_ms', 0, 86_400_000),
+    stopWaitMs: msNum(g.stop_wait_ms, 15_000, 'gateway.stop_wait_ms', 0, 60_000),
   }
 }
 

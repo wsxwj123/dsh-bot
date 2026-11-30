@@ -252,6 +252,13 @@ async function main(): Promise<void> {
     wizard.stop()
     await poller.stop()
     await engine!.stop()
+    // 等到点仍没结束的轮在关账本前收尾（规则同启动补救），否则停用期间一直挂着"进行中"
+    try {
+      const rep = engine!.settleOnStop()
+      log.info('shutdown.settled', { crashed: rep.crashedTurns.length, aborted: rep.abortedTurns.length, requeued: rep.requeued.length, settled: rep.settled.length, abandoned_segments: rep.abandonedSegments.length, ambiguous_outbound: rep.ambiguousOutbound.length })
+    } catch (e) {
+      log.error('shutdown.settle_failed', { err: safeError(e) })
+    }
     await apiServer.stop()
     await mcp.stop()
     ledger.close()

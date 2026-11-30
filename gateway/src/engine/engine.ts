@@ -12,7 +12,7 @@ import { expandHome, loadAccess, readAccess, registeredChatTarget, reloadBrain, 
 import { AcpError, AcpExited, AcpTimeout, type SessionUpdate } from '../dsh/acp'
 import { buildDshEnv, defaultDshCommand, type DshProcess, type DshSpec } from '../dsh/process'
 import { buildPatchRows, modelValue, patchText, promptFingerprint, restartFingerprint, skillsDigest, type PatchInput } from '../dsh/profile'
-import type { InboundRow, Ledger, SegmentRow, TurnKind } from '../ledger'
+import type { InboundRow, Ledger, RecoveryReport, SegmentRow, TurnKind } from '../ledger'
 import { maskChatId, safeError, type Logger } from '../log'
 import type { McpServer, ToolDef } from '../mcp/server'
 import { linkStaleAfterMs, type TelegramApi } from '../telegram/api'
@@ -236,6 +236,8 @@ export class Engine {
   private promptKey = ''
   private restartPending = false
   private stopping = false
+  /** 停止时等到点仍有轮没结束：这些轮交给停止收尾（settleOnStop），回合代码此后不再写它们的结束结果 */
+  private handedToStopSettle = false
   private noticeAt = new Map<string, number>()
   /** 线路不通时攒着的主人通知（outage-delivery）：只在内存，断线期间重启就丢 */
   private readonly heldNotices = new HeldNotices(20)
@@ -1079,7 +1081,7 @@ export class Engine {
     this.sender.halt()
   }
 
-  async stop(waitMs = 60_000): Promise<void> {
+  async stop(waitMs = this.cfg.gw.stopWaitMs): Promise<void> {
     this.beginStop()
     for (const t of this.timers) clearInterval(t)
     if (this.resendTimer) { clearTimeout(this.resendTimer); this.resendTimer = null }
@@ -1087,7 +1089,21 @@ export class Engine {
     // 不打断正在生成的回复：等它们结束（有上限）
     const end = Date.now() + waitMs
     while (this.runningCount > 0 && Date.now() < end) await sleep(100)
+    // 必须在停 dsh 之前定下：dsh 一退，还在等回复的回合会按"模型崩溃"自行结束，抢在收尾前把轮写成别的结果
+    if (this.runningCount > 0) this.handedToStopSettle = true
     await this.dsh.stop()
+  }
+
+  /** 停止收尾（engine.stop 之后、关账本之前调用）：到点没结束的轮按启动补救的同一套规则落定，免得停用期间一直挂着"进行中" */
+  settleOnStop(): RecoveryReport {
+    this.handedToStopSettle = true
+    const rep = this.ledger.settleOnStop(this.cfg.gw.maxTurnRetries + 1)
+    // 和启动补救一样：段作废了就清群近况水位，否则下次的新段不会重注群近况/群图
+    for (const segId of rep.abandonedSegments) {
+      const chatId = this.ledger.segment(segId)?.chat_id
+      if (chatId) void this.resetCrossChatWatermarks(chatId)
+    }
+    return rep
   }
 
   private personaPath(): string { return join(this.cfg.channelDir, 'CLAUDE.md') }
@@ -1348,6 +1364,8 @@ export class Engine {
       const turn = this.ledger.startTurn({ chatId, segmentId: seg.id, kind, inboundIds: ids, attempt, rootId })
       rootId ??= turn.id
       let outcome = await this.runPrompt(turn.id, rootId, seg, blocks)
+      // 停止时到点没结束：这一轮由停止收尾落定，这里不再写任何结果
+      if (this.handedToStopSettle) return 0
       // 电话记录：带着它的那次内容提示已经发进 dsh、会话还活着，就算模型看过了（dsh 先把用户消息记进历史，之后无论成败都留着），
       // 不管这一轮最后是成功、出错、被取消，还是靠补救提示收尾，都改 done，之后的轮不再重复带。
       // 不算看过、留着下一轮再带的：dsh 崩了或根本没在跑（会话作废，新会话的前情不含它）；上下文超长、历史思考被拒
@@ -1461,6 +1479,8 @@ export class Engine {
       }
       const wait = g.retryBackoffMs[Math.min(attempt, g.retryBackoffMs.length - 1)] ?? 0
       if (wait > 0) await sleep(wait)
+      // 停止时到点还在等重试：入站由停止收尾放回队列
+      if (this.handedToStopSettle) return 0
       if (!this.dsh.running) {
         // 等待期间进程没了：这一段作废，消息放回队列，下一轮开新段补前情
         this.abandonSegment(seg, 'dsh gone during retry wait')
@@ -1789,6 +1809,8 @@ export class Engine {
   private async summarizeInSession(chatId: string, seg: SegmentRow, focus?: string): Promise<string | null | 'crashed'> {
     const turn = this.ledger.startTurn({ chatId, segmentId: seg.id, kind: 'summary', inboundIds: [], attempt: 0 })
     const outcome = await this.runPrompt(turn.id, turn.id, seg, [summaryPrompt(focus)], 'summary')
+    // 停止时到点没结束：这一轮由停止收尾落定（段作废），这里不再写结果
+    if (this.handedToStopSettle) return 'crashed'
     if (outcome.type === 'crashed') {
       this.ledger.finishTurn(turn.id, 'crashed', { error: outcome.err })
       this.ledger.closeSegment(seg.id, 'abandoned', 'crash during summary')

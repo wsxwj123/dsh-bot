@@ -562,19 +562,37 @@ export class Ledger {
     return this.db.query<OutboundRow, [number]>('SELECT * FROM outbound WHERE turn_id = ? ORDER BY id').all(turnId)
   }
 
-  // ─── 启动时恢复 ───
+  // ─── 收尾没结束的轮（启动补救与停止收尾共用） ───
   /**
-   * 上次没正常退出时调用。规则：
+   * 上次没正常退出时调用。规则见 settleOpenTurns。
+   */
+  recoverOnStartup(maxAttempts: number): RecoveryReport {
+    return this.settleOpenTurns(maxAttempts, 'restart')
+  }
+
+  /**
+   * 网关停止、等进行中的轮到点仍没结束时调用（关账本之前）。规则与启动补救同一套，只是错误文案写 stopped。
+   * 调用方须保证此后不再有对这些轮的结束写入（engine.stop 到点后会让还在跑的回合不再写账本）。
+   */
+  settleOnStop(maxAttempts: number): RecoveryReport {
+    return this.settleOpenTurns(maxAttempts, 'stop')
+  }
+
+  /**
+   * 收尾还在 preparing / sent 的轮。规则：
    * - 还在 preparing 的轮：没发给 dsh，消息放回队列，段照常续用。
    * - 已经 sent 的轮：不知道消息进没进 dsh 的历史，段作废（下一轮开新段、用账本补前情）。
    *   这一串已经有回复送达（或可能送达）就不再重试，否则放回队列。
    * - 还在 pending 的发送记录：可能已经发出去了，记为 ambiguous，绝不重发。
    */
-  recoverOnStartup(maxAttempts: number): RecoveryReport {
+  private settleOpenTurns(maxAttempts: number, cause: 'restart' | 'stop'): RecoveryReport {
+    const why = cause === 'restart'
+      ? { outbound: 'gateway restarted before the result was recorded', preparing: 'gateway restarted before sending', sent: 'gateway restarted during the turn' }
+      : { outbound: 'gateway stopped before the result was recorded', preparing: 'gateway stopped before sending', sent: 'gateway stopped during the turn' }
     return this.tx(() => {
       const rep: RecoveryReport = { crashedTurns: [], abortedTurns: [], requeued: [], settled: [], abandonedSegments: [], ambiguousOutbound: [] }
       for (const o of this.db.query<{ id: number }, []>(`SELECT id FROM outbound WHERE state = 'pending'`).all()) {
-        this.outboundResult(o.id, 'ambiguous', { error: 'gateway restarted before the result was recorded' })
+        this.outboundResult(o.id, 'ambiguous', { error: why.outbound })
         rep.ambiguousOutbound.push(o.id)
       }
       const open = this.db.query<TurnRow, []>(`SELECT * FROM turns WHERE state IN ('preparing', 'sent') ORDER BY id`).all()
@@ -582,13 +600,13 @@ export class Ledger {
         const ids = JSON.parse(t.inbound_ids) as number[]
         const stillMine = ids.filter(id => this.inbound(id)?.turn_id === t.id && this.inbound(id)?.state === 'in_turn')
         if (t.state === 'preparing') {
-          this.finishTurn(t.id, 'aborted', { error: 'gateway restarted before sending' })
+          this.finishTurn(t.id, 'aborted', { error: why.preparing })
           rep.abortedTurns.push(t.id)
           const q = this.db.query(`UPDATE inbound SET state = 'pending', turn_id = NULL WHERE id = ?`)
           for (const id of stillMine) { q.run(id); rep.requeued.push(id) }
           continue
         }
-        this.finishTurn(t.id, 'crashed', { error: 'gateway restarted during the turn' })
+        this.finishTurn(t.id, 'crashed', { error: why.sent })
         rep.crashedTurns.push(t.id)
         const seg = this.segment(t.segment_id)
         if (seg && seg.state === 'active') {
@@ -610,7 +628,7 @@ export class Ledger {
           }
         }
       }
-      // 防御：in_turn 但对应的轮已经结束（理论上不会出现）
+      // 防御：in_turn 但对应的轮已经结束（启动时理论上不会出现；停止时是到点被搁下、正等重试的那批）
       for (const r of this.db.query<{ id: number }, []>(`SELECT i.id FROM inbound i LEFT JOIN turns t ON i.turn_id = t.id WHERE i.state = 'in_turn' AND (t.id IS NULL OR t.state NOT IN ('preparing','sent'))`).all()) {
         this.db.query(`UPDATE inbound SET state = 'pending', turn_id = NULL WHERE id = ?`).run(r.id)
         rep.requeued.push(r.id)
