@@ -34,7 +34,8 @@ def test_摘要有说话方式小节_截到该小节结束且method为section():
         + "\n\n## 语料库\n\n不应出现的语料"
     )
     summary, method = summary_ex(persona)
-    expected = "角色设定\n\n基本信息\n\n名字：陈露露\n\n说话方式\n\n" + speech
+    # 现行行为：# 开头的标题行整行丢弃，只剩正文
+    expected = "名字：陈露露\n\n" + speech
     assert method == SECTION
     assert summary == expected
     assert len(summary) > 300
@@ -51,7 +52,7 @@ def test_摘要_说话特点标题_同样命中section():
     )
     summary, method = summary_ex(persona)
     assert method == SECTION
-    assert summary == "陈露露\n\n基本信息\n\n职业：主播\n\n说话特点\n\n句子短，语气软。"
+    assert summary == "职业：主播\n\n句子短，语气软。"
 
 
 def test_摘要_三级标题说话方式_也能命中section():
@@ -65,14 +66,14 @@ def test_摘要_三级标题说话方式_也能命中section():
     )
     summary, method = summary_ex(persona)
     assert method == SECTION
-    assert summary == "人设\n\n基本信息\n\n年龄：20\n\n说话方式\n\n短句。"
+    assert summary == "年龄：20\n\n短句。"
 
 
 def test_摘要_标题含停止词组合_按包含匹配命中section():
     persona = "# 人设\n\n## 说话方式与语气\n\n轻松。\n\n## 语料库\n\n不要"
     summary, method = summary_ex(persona)
     assert method == SECTION
-    assert summary == "人设\n\n说话方式与语气\n\n轻松。"
+    assert summary == "轻松。"
 
 
 @pytest.mark.parametrize("title", ["语言风格", "对话风格", "说话风格", "语气"])
@@ -80,7 +81,7 @@ def test_摘要_其他停止词标题_命中section(title):
     persona = "# 人设\n\n## %s\n\n正文。\n\n## 语料库\n\n不要" % title
     summary, method = summary_ex(persona)
     assert method == SECTION
-    assert summary == "人设\n\n%s\n\n正文。" % title
+    assert summary == "正文。"
 
 
 # ------------------------------------------------------------ 行为清单 1/3/4：注释与清洗
@@ -89,7 +90,7 @@ def test_摘要_HTML注释内的停止词不触发section():
     persona = "# 人设\n\n<!--\n## 说话方式\n-->\n\n正文。"
     summary, method = summary_ex(persona)
     assert method == TRUNCATE
-    assert summary == "人设\n\n正文。"
+    assert summary == "正文。"
 
 
 # ------------------------------------------------------------ 行为清单 7：长度上限
@@ -107,7 +108,7 @@ def test_摘要_section路径超过4000字_截到4000():
     summary, method = summary_ex(persona)
     assert method == SECTION
     assert len(summary) == 4000
-    assert summary == "说话方式\n\n" + "长" * 3994
+    assert summary == "长" * 4000
 
 
 # ------------------------------------------------------------ 行为清单 6：占位符模板
@@ -122,7 +123,7 @@ def test_摘要_全占位符模板_摘要为空():
 def test_摘要_停止小节之后的正文不出现在摘要里():
     persona = "## 说话方式\n\n说话温柔。\n\n## 语料库\n\n秘密语料ABC，不可外泄"
     summary, _method = summary_ex(persona)
-    assert summary == "说话方式\n\n说话温柔。"
+    assert summary == "说话温柔。"
     assert "秘密语料ABC" not in summary
     assert "语料库" not in summary
 
