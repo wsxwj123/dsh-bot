@@ -13,6 +13,7 @@ describe() 把数值翻成给 worker 的行为提示，注入到回复上下文�
 """
 from __future__ import annotations
 import json
+import logging
 import os
 import time
 import hashlib
@@ -25,6 +26,8 @@ except Exception:  # pragma: no cover
     import random as rng  # type: ignore  # 兜底：标准库(chance 不存在时下方自处理)
 
 STATS = ("affection", "trust", "desire", "energy")
+
+_log = logging.getLogger(__name__)
 
 # 陌生人阶段(如陈露露)：几乎白纸，欲望锁 0，精力满
 DEFAULTS_STRANGER = {"affection": 5, "trust": 5, "desire": 0, "energy": 85}
@@ -48,13 +51,48 @@ def default_stats(profile: str = "established") -> dict:
     return dict(base)
 
 
+def _quarantine(p: str, err: Exception) -> None:
+    """把读不出的 relationship.json 改名成同目录 `.corrupt-<YYYYmmdd-HHMMSS>[-NN]`，绝不覆盖已有备份。
+
+    不改名的话 tick 随后 save 会覆盖它，原来的好感/信任永久丢失。用 link+unlink 改名：
+    目标已存在时 link 必定失败（os.rename 在 POSIX 上会静默覆盖）。失败只记日志、不抛。
+    日志只写路径与异常类名，不写文件内容。"""
+    base = "%s.corrupt-%s" % (p, datetime.now().strftime("%Y%m%d-%H%M%S"))
+    for seq in range(100):
+        dst = base if seq == 0 else "%s-%02d" % (base, seq)
+        try:
+            os.link(p, dst)
+        except FileExistsError:
+            continue                        # 同秒已有备份：换下一个序号
+        except OSError as e:
+            _log.warning("relationship file unreadable (%s): %s; backup failed (%s)",
+                         type(err).__name__, p, type(e).__name__)
+            return
+        try:
+            os.unlink(p)
+        except OSError as e:                # 备份已在；原名留着也无妨，save 走 os.replace 不碰备份
+            _log.warning("relationship file unreadable (%s): %s; backed up to %s, original not removed (%s)",
+                         type(err).__name__, p, dst, type(e).__name__)
+            return
+        _log.warning("relationship file unreadable (%s): %s; moved to %s", type(err).__name__, p, dst)
+        return
+    _log.warning("relationship file unreadable (%s): %s; backup failed (too many backups this second)",
+                 type(err).__name__, p)
+
+
 def load(bot_dir: str, profile: str = "established") -> dict:
-    """读 relationship.json；不存在则返回该 profile 的默认(不落盘)。"""
+    """读 relationship.json；不存在则返回该 profile 的默认(不落盘)。
+    存在但读不出或不是 JSON 对象：先改名备份（_quarantine）再返回默认，免得随后的 save 把原值覆盖掉。"""
+    p = _path(bot_dir)
     try:
-        with open(_path(bot_dir), encoding="utf-8") as f:
+        with open(p, encoding="utf-8") as f:
             d = json.load(f)
+        if not isinstance(d, dict):
+            raise ValueError("relationship.json is not a JSON object")
         return {k: _clamp(d.get(k, default_stats(profile)[k])) for k in STATS}
-    except Exception:
+    except Exception as e:
+        if os.path.lexists(p):              # 文件不存在：行为不变，不备份、不记日志
+            _quarantine(p, e)
         return default_stats(profile)
 
 
