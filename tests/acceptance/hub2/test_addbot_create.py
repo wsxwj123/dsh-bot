@@ -79,7 +79,7 @@ def test_加bot_成功后产物清单齐全且内容正确(ok_api, port, fake_bu
     assert (chan / ".env").read_text(encoding="utf-8") == \
         f"TELEGRAM_BOT_TOKEN={TOKEN}\n"
     assert json.loads((chan / "access.json").read_text(encoding="utf-8")) == \
-        {"allowFrom": [987654321]}
+        {"allowFrom": [987654321], "splitOnParagraph": True, "paragraphDelay": 1200}
     assert (chan / "CLAUDE.md").read_text(encoding="utf-8") == "我是小雨的人设正文。"
     assert (chan / "memory" / "MEMORY.md").exists()
     assert not (chan / "logs").exists(), "§7：频道树里不带 logs（dsh 的日志在 <bot 家>/logs）"
@@ -99,6 +99,16 @@ def test_加bot_成功后产物清单齐全且内容正确(ok_api, port, fake_bu
     # 旧根一字节都不产生：落点换了，不是多写一份
     assert list(configs_dir.iterdir()) == []
     assert list(channels_dir.iterdir()) == []
+
+
+@pytest.mark.slow
+def test_加bot_端口与chatid是纯ASCII数字字符串_收下并按整数落盘(ok_api, port, dsh_configs_dir):
+    """现行行为（f863ec4）：dispatcher_port / chat_id 收纯 ASCII 数字字符串并转成整数。"""
+    code, body = _create(ok_api, port, dispatcher_port=str(port), chat_id="987654321")
+    assert code == 201, body
+    yml = u.load(dsh_configs_dir / "xiaoyu.yml")
+    assert yml["dispatcher_port"] == port and isinstance(yml["dispatcher_port"], int)
+    assert yml["chat_id"] == 987654321 and isinstance(yml["chat_id"], int)
 
 
 @pytest.mark.slow
