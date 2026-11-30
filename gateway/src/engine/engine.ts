@@ -2159,8 +2159,37 @@ export class Engine {
     if (c.length) this.modelChoices = c
   }
 
-  /** 可选模型：用最近一次 dsh 回报的；还没有就开一个临时会话问一下（不发请求，不花钱） */
+  /**
+   * 可选模型（/model 命令、GET /v1/model、向导共用的唯一出口）：dsh 回报的清单，再按网关此刻已读到的
+   * providers.json 过滤自建供应商——dsh 等空闲才重启，重启前它报的还是启动时的旧路由。
+   */
   private async modelChoicesNow(): Promise<ModelChoice[]> {
+    return this.onlyCurrentRoutes(await this.dshModelChoices())
+  }
+
+  /**
+   * 自建供应商只留当前路由里还有的模型；当前路由里新增、旧 dsh 还没有的不补（选了 dsh 也用不了，重启后自然出现）。
+   * 当前路由里没有这家（已删、停用、0 个模型——0 个模型按 mergeRoutes 的既有语义不交给 dsh）：整家去掉。
+   * 内置 deepseek-official 与本 bot 配置文件里的路由原样保留。只读内存里已合并的路由，不读盘。
+   */
+  private onlyCurrentRoutes(choices: ModelChoice[]): ModelChoice[] {
+    const routes = this.providerMerge?.routes
+    if (!routes) return choices
+    const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
+    const ids = new Map<string, Set<string>>()
+    return choices.filter(c => {
+      if (c.provider === 'deepseek-official' || own(this.fileRoutes, c.provider)) return true
+      let set = ids.get(c.provider)
+      if (!set) {
+        set = new Set((own(routes, c.provider) ? routes[c.provider]!.models : []).map(m => m.id))
+        ids.set(c.provider, set)
+      }
+      return set.has(c.model)
+    })
+  }
+
+  /** dsh 回报的可选模型：用最近一次的；还没有就开一个临时会话问一下（不发请求，不花钱） */
+  private async dshModelChoices(): Promise<ModelChoice[]> {
     // 正在换新 dsh 进程（或正要换）：旧进程的模型表不能再用，否则「刚建好/刚切过来」
     // 的供应商会拿不到它那条新路由（3.8 现读让「看到新供应商」早于「dsh 里真有了它」）。
     if (this.restarting || this.restartPending) this.modelChoices = []
