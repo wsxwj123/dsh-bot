@@ -5,12 +5,31 @@
 **同一个 checkout 下，门关闭时的响应体 == 门开启并登录后的响应体**
 （§9.1 末行：唯一行为变化是新增 401/302 前置）。
 """
+import os
+
 import pytest
 
-from conftest import login
+from conftest import login, REPO_ROOT
 
 PW = "hub-access-pw-12345"
 OLD_GET_PATHS = ["/", "/styles", "/api/moments", "/api/styles", "/api/image_provider"]
+
+
+@pytest.fixture(autouse=True)
+def _temp_state_db_schema():
+    """给总闸改道出来的临时库建好表结构（仅本文件的用例）。
+
+    朋友圈 / 用户资料接口会读 moments、bot_profiles 表。总闸把 BOTLIFE_STATE_DB 改道到空库后，
+    原先靠仓库根 state.db 里碰巧已有的表就没了（no such table）。这里对 db.DB_PATH 跑幂等的
+    db.init()。保险：DB_PATH 落在仓库目录里（总闸没生效）就拒绝，绝不在仓库根建库。
+    """
+    import db
+    repo = os.path.realpath(str(REPO_ROOT))
+    path = os.path.realpath(db.DB_PATH)
+    if os.path.commonpath([path, repo]) == repo:
+        raise RuntimeError("db.DB_PATH=%s 落在仓库目录里：总闸没有把 BOTLIFE_STATE_DB 改道，拒绝建表" % path)
+    db.init()
+    yield
 
 
 @pytest.mark.parametrize("path", OLD_GET_PATHS)
