@@ -75,4 +75,10 @@ export function effortStep(options: string[], currentEffort: string | null, o: {
   return { text: `【系统】思考强度（现在：${nowLabel}）：`, buttons: [...buttons, BACK, CANCEL] }
 }
 
+/** 思考强度页：当前模型是旧 dsh 里没有的新模型、dsh 还没重启（不是出错，下一条消息重启后就能调） */
+export const effortNeedsRestartStep = (provider: string, model: string): StepRender => ({
+  text: `【系统】现在的模型（${provider} / ${model}）是新加的，要等下一条消息、dsh 重启后才能调整思考强度。`,
+  buttons: [BACK, CLOSE],
+})
+
 export { CLOSE }

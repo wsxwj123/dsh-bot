@@ -215,6 +215,10 @@ export class Engine {
   private dshStarting: Promise<void> | null = null
   /** 空闲重启 dsh 进行中：这期间来的消息要等旧进程停完再用新进程（CI 上抓到过：消息被交给正在退出的旧进程） */
   private restarting: Promise<void> | null = null
+  /** 开轮前为路由补的重启（restartForRouteIfNeeded）：同时要重启的轮共享这一次，不各重启一次 */
+  private routeRestart: Promise<void> | null = null
+  /** 正在 restartForRouteIfNeeded 里等这次重启的轮数（它们还没开轮，重启前的等待不该等它们） */
+  private routeWaiters = 0
   /** 启动时清理旧 dsh 的任务；拉起新 dsh 之前必须等它做完，免得把新进程当成旧的清掉 */
   private reaping: Promise<void> = Promise.resolve()
   private dshBackoff = new Backoff(2_000, 60_000)
@@ -1554,6 +1558,13 @@ export class Engine {
           return 0
         }
       }
+      // 正在停止时以出错/取消结束、次数已到上限：停用不算失败（与崩溃分支一致），
+      // 入站放回队列、不计次数、不判 dead、不通知主人，下次启动再处理
+      if (attempt >= g.maxTurnRetries && this.stopping) {
+        this.log.info('turn.failed_during_stop', { turn: turn.id, outcome: outcome.type })
+        this.ledger.requeueInbound(ids, { countAttempt: false })
+        return 0
+      }
       if (attempt >= g.maxTurnRetries) {
         this.ledger.settleInbound(ids, 'dead', 'retries exhausted')
         void this.notifyOwner('dead', `有 ${ids.length} 条消息重试 ${attempt} 次后仍然失败，已放弃（${outcome.type !== 'error' ? '一直卡住' : outcome.kind === 'empty-response' ? '模型回了空内容' : outcome.err.slice(0, 120)}）。`)
@@ -2339,6 +2350,8 @@ export class Engine {
     const key = `${this.brain.provider}/${this.brain.model}`
     const cached = this.effortCache.get(key)
     if (cached) return cached
+    // 当前模型旧 dsh 里没有、要等重启：不向旧 dsh 试探（会被拒），档位留到重启后再问
+    if (await this.effortNeedsRestart()) return []
     await this.ensureDsh()
     const conn = this.dsh.conn
     if (!conn) throw new AcpExited('session/new')
@@ -2352,6 +2365,19 @@ export class Engine {
     } finally {
       void conn.request('session/close', { sessionId: s.sessionId }, 15_000).catch(() => {})
     }
+  }
+
+  /**
+   * 有待执行的重启、当前模型是旧 dsh 里没有的新模型（notInOldDsh），要等下一条消息重启 dsh 后才能用：思考强度此刻问不到。
+   * 旧 dsh 的模型表还没有时先补问一次（临时会话，不发模型请求）；问不到就按"不需要等"处理，走原来的路
+   */
+  private async effortNeedsRestart(): Promise<boolean> {
+    // 没有待执行的重启：运行中的 dsh 就是按当前路由起的，照旧去问
+    if (!this.restartPending) return false
+    if (this.modelChoices.length === 0) {
+      try { await this.dshModelChoices() } catch { return false }
+    }
+    return this.notInOldDsh(this.brain)
   }
 
   // ─── 给按钮引导（/provider、/model）的门面：只暴露引导需要的整体状态操作 ───
@@ -2419,6 +2445,7 @@ export class Engine {
       views: () => this.providerViews(),
       choices: () => this.modelChoicesNow(),
       efforts: () => this.effortChoicesNow(),
+      effortNeedsRestart: () => this.effortNeedsRestart(),
       overrideEffort: () => this.overrideEffort(),
       switchTo: (c: ModelChoice) => this.switchTo(c),
       setEffort: (v: string) => this.setEffortForWizard(v),
@@ -2573,16 +2600,27 @@ export class Engine {
    * 否则这一轮在旧 dsh 上设模型会被拒。
    */
   private async restartForRouteIfNeeded(b: { provider: string; model: string }): Promise<void> {
+    // 别的轮已在为路由补重启：等那一次做完直接继续（合并成一次，不再各停一次 dsh）
+    if (this.routeRestart) {
+      this.routeWaiters++
+      try { await this.routeRestart } finally { this.routeWaiters-- }
+      return
+    }
     if (!this.restartPending) return
     const provider = b.provider
     if (this.modelChoices.some(c => c.provider === provider) && !this.notInOldDsh(b)) return
     this.log.info('dsh.restart_for_route', { provider, model: b.model })
-    const end = Date.now() + 30_000
-    while (this.runningCount > 1 && Date.now() < end) await sleep(50)
-    this.restartPending = false
-    this.restarting = (async () => { await this.dsh.stop(); this.loaded.clear() })().finally(() => { this.restarting = null })
-    await this.restarting
-    await this.ensureDsh().catch(() => {})
+    this.routeWaiters++
+    this.routeRestart = (async () => {
+      // 等真正在跑的轮结束；同样在这里等重启的轮（含自己）还没开轮，不等它们，免得互等到超时
+      const end = Date.now() + 30_000
+      while (this.runningCount - this.routeWaiters > 0 && Date.now() < end) await sleep(50)
+      this.restartPending = false
+      this.restarting = (async () => { await this.dsh.stop(); this.loaded.clear() })().finally(() => { this.restarting = null })
+      await this.restarting
+      await this.ensureDsh().catch(() => {})
+    })().finally(() => { this.routeRestart = null })
+    try { await this.routeRestart } finally { this.routeWaiters-- }
   }
 
   /** 自建供应商的模型在网关当前路由里、但不在旧 dsh 回报的原始清单（this.modelChoices）里；内置与本 bot 配置文件里的路由不算 */

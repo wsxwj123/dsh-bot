@@ -24,6 +24,8 @@ export type WizardEngine = {
   views(): Promise<ProviderView[]>
   choices(): Promise<ModelChoice[]>
   efforts(): Promise<string[]>
+  /** 当前模型要等 dsh 重启后才能调思考强度（旧 dsh 里没有它）；可不提供 */
+  effortNeedsRestart?(): Promise<boolean>
   switchTo(c: ModelChoice): string
   setEffort(dshValue: string): Promise<{ ok: boolean }>
   revert(): string
@@ -939,6 +941,13 @@ export class Wizard {
 
   private async actEffort(chatId: string, st: St, idx: number): Promise<void> {
     if (st.step === MF.M.main) {
+      if (this.d.engine.effortNeedsRestart && await this.d.engine.effortNeedsRestart()) {
+        const now = this.d.engine.current()
+        st.flow = 'model'; st.list = []; st.step = MF.M.effortResult
+        const r = MF.effortNeedsRestartStep(now.provider, now.model)
+        await this.editMenu(chatId, st, r.text, r.buttons)
+        return
+      }
       const options = await this.d.engine.efforts()
       const cur = this.d.engine.current()
       st.flow = 'model'; st.list = options
