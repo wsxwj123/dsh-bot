@@ -1020,10 +1020,6 @@ export class Engine {
   }
 
   /**
-   * 段被作废（上下文丢了）：关段并清四个跨聊天水位，否则新段因水位还在不会重注群近况/群图。
-   * 只用于「作废」路径；正常换段走 rollSegment（它自己会清），别在还要继续用段的地方调。
-   */
-  /**
    * 停止期间一轮不落定、入站放回队列（停用不算失败，不记尝试）：段作废（下次开新段、用账本补前情），
    * 本轮取走的承诺提示写回（新记忆提示的水位跟着作废的段走，不回退），
    * 本串更早的轮已记成看过的电话记录改回待带（会话作废后新段的前情不含它）
@@ -1036,6 +1032,10 @@ export class Engine {
     this.ledger.requeueInbound(ids, { countAttempt: false })
   }
 
+  /**
+   * 段被作废（上下文丢了）：关段并清四个跨聊天水位，否则新段因水位还在不会重注群近况/群图。
+   * 只用于「作废」路径；正常换段走 rollSegment（它自己会清），别在还要继续用段的地方调。
+   */
   private abandonSegment(seg: SegmentRow, reason: string): void {
     this.ledger.closeSegment(seg.id, 'abandoned', reason)
     void this.resetCrossChatWatermarks(seg.chat_id)
@@ -2633,6 +2633,8 @@ export class Engine {
       await this.ensureDsh().catch(() => {})
     })().finally(() => { this.routeRestart = null })
     try { await this.routeRestart } finally { this.routeWaiters-- }
+    // 发起者同样复核一遍：重启期间配置又变了（restartPending 重新为真）才会再重启，否则直接返回
+    return this.restartForRouteIfNeeded(b)
   }
 
   /** 自建供应商的模型在网关当前路由里、但不在旧 dsh 回报的原始清单（this.modelChoices）里；内置与本 bot 配置文件里的路由不算 */
@@ -2675,7 +2677,8 @@ export class Engine {
   }
 
   private async restartIdle(): Promise<void> {
-    if (!this.restartPending || this.runningCount > 0) return
+    // 正在停止：dsh 交给 engine.stop，不再空闲重启（免得与停止抢着停 dsh、在账本关闭后读待处理聊天）
+    if (this.stopping || !this.restartPending || this.runningCount > 0) return
     this.restartPending = false
     this.log.info('dsh.restart_idle')
     this.restarting = (async () => {
