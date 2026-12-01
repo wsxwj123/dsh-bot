@@ -1023,6 +1023,19 @@ export class Engine {
    * 段被作废（上下文丢了）：关段并清四个跨聊天水位，否则新段因水位还在不会重注群近况/群图。
    * 只用于「作废」路径；正常换段走 rollSegment（它自己会清），别在还要继续用段的地方调。
    */
+  /**
+   * 停止期间一轮不落定、入站放回队列（停用不算失败，不记尝试）：段作废（下次开新段、用账本补前情），
+   * 本轮取走的承诺提示写回（新记忆提示的水位跟着作废的段走，不回退），
+   * 本串更早的轮已记成看过的电话记录改回待带（会话作废后新段的前情不含它）
+   */
+  private requeueForStop(chatId: string, seg: SegmentRow, ids: number[], o: { reason: string; commitHints: string[]; held: InboundRow[]; heldSettled: boolean }): void {
+    this.abandonSegment(seg, o.reason)
+    this.loaded.delete(seg.session_id ?? '')
+    if (o.commitHints.length) this.ledger.setMeta(`hints:${chatId}`, JSON.stringify([...o.commitHints, ...this.pendingHints(chatId)]))
+    if (o.heldSettled) this.ledger.settleInbound(o.held.map(r => r.id), 'held', 'call context unseen (segment abandoned by stop)')
+    this.ledger.requeueInbound(ids, { countAttempt: false })
+  }
+
   private abandonSegment(seg: SegmentRow, reason: string): void {
     this.ledger.closeSegment(seg.id, 'abandoned', reason)
     void this.resetCrossChatWatermarks(seg.chat_id)
@@ -1460,13 +1473,7 @@ export class Engine {
         else if (outcome.type === 'cancelled') this.ledger.finishTurn(turn.id, 'cancelled', { stopReason: 'cancelled', usedTokens: outcome.used })
         else if (outcome.type === 'error') this.ledger.finishTurn(turn.id, 'error', { error: outcome.err, usedTokens: outcome.used })
         this.log.info('turn.reply_halted', { turn: turn.id, outcome: outcome.type })
-        this.abandonSegment(seg, 'reply halted by stop')
-        this.loaded.delete(seg.session_id ?? '')
-        // 本轮取走的承诺提示写回，下次处理时再带（新记忆提示的水位跟着作废的段走，不回退）
-        if (commitHints.length) this.ledger.setMeta(`hints:${chatId}`, JSON.stringify([...commitHints, ...this.pendingHints(chatId)]))
-        // 本串更早的轮已把电话记录记成看过：会话作废后新段的前情不含它，改回待带
-        if (heldSettled) this.ledger.settleInbound(held.map(r => r.id), 'held', 'call context unseen (segment abandoned by stop)')
-        this.ledger.requeueInbound(ids, { countAttempt: false })
+        this.requeueForStop(chatId, seg, ids, { reason: 'reply halted by stop', commitHints, held, heldSettled })
         return 0
       }
 
@@ -1559,10 +1566,10 @@ export class Engine {
         }
       }
       // 正在停止时以出错/取消结束、次数已到上限：停用不算失败（与崩溃分支一致），
-      // 入站放回队列、不计次数、不判 dead、不通知主人，下次启动再处理
+      // 入站放回队列、不计次数、不判 dead、不通知主人，下次启动再处理；段作废，同上面回复被拦下的放回
       if (attempt >= g.maxTurnRetries && this.stopping) {
         this.log.info('turn.failed_during_stop', { turn: turn.id, outcome: outcome.type })
-        this.ledger.requeueInbound(ids, { countAttempt: false })
+        this.requeueForStop(chatId, seg, ids, { reason: 'turn failed during stop', commitHints, held, heldSettled })
         return 0
       }
       if (attempt >= g.maxTurnRetries) {
@@ -2600,11 +2607,14 @@ export class Engine {
    * 否则这一轮在旧 dsh 上设模型会被拒。
    */
   private async restartForRouteIfNeeded(b: { provider: string; model: string }): Promise<void> {
-    // 别的轮已在为路由补重启：等那一次做完直接继续（合并成一次，不再各停一次 dsh）
+    // 正在停止：不再为路由重启（dsh 交给 engine.stop 处理；调用方随后看到停止就不开轮）
+    if (this.stopping) return
+    // 别的轮已在为路由补重启：等那一次做完（合并成一次，不再各停一次 dsh），再按自己的路由核对一遍——
+    // 重启期间配置可能又变了。那一次已清掉 restartPending 时这里直接返回，不会一直递归
     if (this.routeRestart) {
       this.routeWaiters++
       try { await this.routeRestart } finally { this.routeWaiters-- }
-      return
+      return this.restartForRouteIfNeeded(b)
     }
     if (!this.restartPending) return
     const provider = b.provider
@@ -2614,7 +2624,9 @@ export class Engine {
     this.routeRestart = (async () => {
       // 等真正在跑的轮结束；同样在这里等重启的轮（含自己）还没开轮，不等它们，免得互等到超时
       const end = Date.now() + 30_000
-      while (this.runningCount - this.routeWaiters > 0 && Date.now() < end) await sleep(50)
+      while (!this.stopping && this.runningCount - this.routeWaiters > 0 && Date.now() < end) await sleep(50)
+      // 等待中开始停止：不停也不拉起 dsh，交给 engine.stop
+      if (this.stopping) return
       this.restartPending = false
       this.restarting = (async () => { await this.dsh.stop(); this.loaded.clear() })().finally(() => { this.restarting = null })
       await this.restarting
