@@ -44,9 +44,19 @@ function rewriteAccess(b: BotEnv, edit: (a: any) => void): void {
 /** 这一轮里工具结果的基线 */
 const baseOf = (b: BotEnv) => trs(b).length
 
-/** 等本轮工具结果落盘（超时变成断言失败，而不是抛超时异常） */
+/**
+ * 等本轮工具结果落盘（超时变成断言失败，而不是抛超时异常）。
+ * 假 ACP 一个工具一个工具地写结果：见到第一条后再等到一段时间内不再增长，免得一轮多个工具时只收到前几条（偶发少一条）。
+ */
 async function collect(b: BotEnv, base: number, pred: (r: TR) => boolean, ms = 20_000): Promise<TR[]> {
   await until(() => (trs(b).length > base ? true : null), '本轮工具结果', ms).catch(() => {})
+  let n = trs(b).length
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    await sleep(400)
+    const m = trs(b).length
+    if (m === n) break
+    n = m
+  }
   return trs(b).slice(base).filter(pred)
 }
 
