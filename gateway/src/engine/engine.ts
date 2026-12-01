@@ -1328,7 +1328,7 @@ export class Engine {
     // 正在停止：不开新轮，入站留在 pending（停止前已开始的轮在 runBatch 里照常走完）
     if (this.stopping) return 0
     // 新建供应商后马上切过来再发消息：这一轮的供应商还不在运行中的 dsh 里，先补重启（方案 3.2 第 3 条）
-    await this.restartForRouteIfNeeded(this.brain.provider).catch(e => this.log.warn('dsh.restart_for_route_failed', { err: safeError(e) }))
+    await this.restartForRouteIfNeeded(this.brain).catch(e => this.log.warn('dsh.restart_for_route_failed', { err: safeError(e) }))
     if (this.handedToStopSettle) return 0
     // 挂断后转来的电话记录（只在私聊）：不管这一轮由什么引起都带上。在判断换段之前取，好把它一起算进这一轮的大小
     const held = isGroupChat(chatId) ? [] : this.takeHeld(chatId)
@@ -1487,6 +1487,13 @@ export class Engine {
         this.loaded.delete(seg.session_id ?? '')
         if (done) { this.ledger.settleInbound(ids, 'done', 'replied before crash'); return 0 }
         if (linkLost) { this.ledger.settleInbound(ids, 'done', LINK_LOST_NOTE); return 0 }
+        // 正在停止（Ctrl+C / launchd 停止时 dsh 与网关同时收到信号，dsh 先退出）：停用不算失败，
+        // 入站放回队列、不计次数、不判 dead、不通知主人，下次启动再处理
+        if (this.stopping) {
+          this.log.info('turn.crashed_during_stop', { turn: turn.id })
+          this.ledger.requeueInbound(ids, { countAttempt: false })
+          return 0
+        }
         const dead: number[] = []
         for (const id of ids) {
           const row = this.ledger.inbound(id)!
@@ -1559,8 +1566,9 @@ export class Engine {
       if (!this.dsh.running) {
         // 等待期间进程没了：这一段作废，消息放回队列，下一轮开新段补前情
         this.abandonSegment(seg, 'dsh gone during retry wait')
-        this.ledger.requeueInbound(ids)
-        return 1_000
+        // 正在停止时 dsh 退出是停用，不算一次尝试
+        this.ledger.requeueInbound(ids, { countAttempt: !this.stopping })
+        return this.stopping ? 0 : 1_000
       }
       attempt++
       kind = 'retry'
@@ -2559,17 +2567,31 @@ export class Engine {
     }
   }
 
-  /** 这一轮要用的供应商还不在正在运行的 dsh 里、又有待执行的重启：先重启再处理（方案 3.2 第 3 条） */
-  private async restartForRouteIfNeeded(provider: string): Promise<void> {
+  /**
+   * 这一轮要用的供应商还不在正在运行的 dsh 里、又有待执行的重启：先重启再处理（方案 3.2 第 3 条）。
+   * 自建供应商这家旧 dsh 里有、但当前模型是 providers.json 新加的（旧 dsh 回报的清单里没有）：同样先重启，
+   * 否则这一轮在旧 dsh 上设模型会被拒。
+   */
+  private async restartForRouteIfNeeded(b: { provider: string; model: string }): Promise<void> {
     if (!this.restartPending) return
-    if (this.modelChoices.some(c => c.provider === provider)) return
-    this.log.info('dsh.restart_for_route', { provider })
+    const provider = b.provider
+    if (this.modelChoices.some(c => c.provider === provider) && !this.notInOldDsh(b)) return
+    this.log.info('dsh.restart_for_route', { provider, model: b.model })
     const end = Date.now() + 30_000
     while (this.runningCount > 1 && Date.now() < end) await sleep(50)
     this.restartPending = false
     this.restarting = (async () => { await this.dsh.stop(); this.loaded.clear() })().finally(() => { this.restarting = null })
     await this.restarting
     await this.ensureDsh().catch(() => {})
+  }
+
+  /** 自建供应商的模型在网关当前路由里、但不在旧 dsh 回报的原始清单（this.modelChoices）里；内置与本 bot 配置文件里的路由不算 */
+  private notInOldDsh(c: { provider: string; model: string }): boolean {
+    if (c.provider === 'deepseek-official' || Object.prototype.hasOwnProperty.call(this.fileRoutes, c.provider)) return false
+    const routes = this.providerMerge?.routes
+    if (!routes || !Object.prototype.hasOwnProperty.call(routes, c.provider)) return false
+    if (!routes[c.provider]!.models.some(m => m.id === c.model)) return false
+    return !this.modelChoices.some(x => x.provider === c.provider && x.model === c.model)
   }
 
   /** 供应商身份（方案 3.2 第 6 条）：名字；自建的再加 @<epoch> */
