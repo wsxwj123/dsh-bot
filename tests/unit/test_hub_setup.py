@@ -99,14 +99,3 @@ def test_仓库根仍在搜索路径里_后面的段要靠它导入仓库根下�
     assert os.path.isfile(os.path.join(hub_routes._SK_REPO_ROOT, "config_loader.py"))
     assert hub_routes.gateway_client is sys.modules["gateway_client"]
     assert hub_routes.config_loader is sys.modules["config_loader"]
-
-
-def test_命令行脚本的用法原样保留():
-    """下线的只是网页；`scripts/setup_keys.py` 的四个子命令与 .sh 入口都还在。"""
-    from scripts import setup_keys
-
-    src = (ROOT / "scripts" / "setup_keys.py").read_text(encoding="utf-8")
-    for sub in ("status", "set-deepseek", "set-token", "set-userid"):
-        assert '"%s"' % sub in src or "'%s'" % sub in src, "子命令 %s 不见了" % sub
-    assert callable(setup_keys.main) and callable(setup_keys.status)
-    assert (ROOT / "scripts" / "setup_keys.sh").is_file()

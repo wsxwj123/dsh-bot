@@ -83,7 +83,7 @@ _parse_env_file = env_file.parse
 
 
 def cliproxy_dir(env=None):
-    """cliproxy 的安装目录。口径与 ``hub_bootstrap.cliproxy_dir()`` 逐字一致 ——
+    """cliproxy 的安装目录：``<tgbot_home>/cliproxy``，与已装机器上的既有位置逐字一致 ——
     不一致就是"收紧了另一个文件的权限"「读了另一个目录的版本印记」，等于没做。"""
     return os.path.join(env_file.tgbot_home(env), "cliproxy")
 
@@ -93,7 +93,7 @@ def config_path(env=None):
     return os.path.join(cliproxy_dir(env), "config.yaml")
 
 
-#: ``install_cliproxy.sh`` 装完写下的版本印记（``$CLIPROXY_DIR/.installed-version``）。
+#: cliproxy 装完留下的版本印记（``<cliproxy 目录>/.installed-version``；安装脚本已移出本仓）。
 VERSION_STAMP_NAME = ".installed-version"
 
 
@@ -107,13 +107,13 @@ def harden_config_perms(env=None):
     """安审 S3：把 config.yaml 收回 0600，**尽力而为，失败一声不吭**。
 
     provider 的上游 key 不是我们写的 —— 是 cliproxy（Go 进程）自己重写 config.yaml，
-    落盘权限由它的 umask 定（通常 0644）。安装期 hub_bootstrap 设的 600
+    落盘权限由它的 umask 定（通常 0644）。安装期设的 600
     在门户写过一次之后就不成立了，而 BRIEF 声明的是 600。
     目录 700 兜着"同机其它用户读不到"，真正的风险是备份/同步/打包
     （Time Machine、rsync -p、iCloud、把目录拷给别人排障）会把 644 带走。
 
     失败不抛：权限收紧失败不该把一次已经成功的写变成报错，用户会以为 key 没存上。
-    Windows 上 chmod 基本是空操作，同 hub_bootstrap 的口径（README 已注明该差异）。
+    Windows 上 chmod 基本是空操作。
     """
     try:
         os.chmod(config_path(env), 0o600)

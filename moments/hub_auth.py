@@ -42,7 +42,7 @@ def access_password():
     """全站口令。每次现读，进程内不缓存 —— 改配置重启即生效，测试也好隔离。
 
     🔴 BUG-21 / 安审 F1：**必须逐键回落 ``hub.env``**，与 cliproxy 三键同一口径。
-    口令由 ``hub_bootstrap`` 生成后只写进 ``~/.claude-tgbot/hub.env``，而三条自启路径
+    口令由旧栈安装流程（已移出本仓）生成后只写进 ``~/.claude-tgbot/hub.env``，而三条自启路径
     （launchd plist / systemd unit / Windows 计划任务）**没有一条 source 它**。
     只读 ``os.environ`` 的话，按文档装完的机器上这里恒为空 → ``gate_open()`` 恒 False
     → 整站零鉴权，而功能测试全绿。

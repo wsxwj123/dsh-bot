@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """旧 claude 栈下线的防回归契约（legacy-stack-removal 方案 D 节）。
 
-本文件目前只有 D 节第 3 条：生产入口的导入闭包。入口在这里硬编码（不读 LaunchAgents），
+D 节第 1 条：全仓（``git ls-files '*.py'``）不许 import 已删模块；第 2 条：已删路径逐项不存在。
+两张清单随删除批次逐批补，只列已经删掉的东西。
+
+D 节第 3 条是生产入口的导入闭包。入口在这里硬编码（不读 LaunchAgents），
 用标准库 ``ast`` 收集每个文件里的 ``import`` / ``from`` / ``importlib.import_module`` /
 ``__import__`` 字面量（函数内的惰性导入也算），沿仓内文件求闭包，断言：
 
@@ -10,7 +13,6 @@
 3. 沙箱子进程里 ``import moments.adapter_service, moments.post, claude_cli`` 能成功，
    且不会顺带把下线模块拉进进程。
 
-D 节第 1 条（全仓禁用 import 集）、第 2 条（下线路径不存在）在删除那几批里再加。
 """
 import ast
 import json
@@ -36,6 +38,24 @@ RETIRED_MODULES = [
     "moments.hub_auth", "provider_proxy", "bot_stop", "retry_backoff",
     "scripts.proxy_upstream", "scripts.restart_bot_worker", "scripts.hub_bootstrap",
     "scripts.setup_keys", "scripts.install_compact_hook", "scripts.compact_group_context",
+]
+
+
+#: 方案 D1：全仓任何 .py 都不许 import 的模块（已删掉的才列；批 2 起）
+REPO_BANNED_IMPORTS = [
+    "moments.image", "scripts.hub_bootstrap", "scripts.setup_keys",
+    "scripts.install_compact_hook", "scripts.compact_group_context",
+]
+
+#: 方案 D2：已删路径（相对仓库根），逐项不许再出现（批 2 起）
+REMOVED_PATHS = [
+    "dispatcher", "windows", "plist-templates",
+    "install.sh", "restart-bots.example.sh", "stop-bots.example.sh",
+    "scripts/install_cliproxy.sh", "scripts/setup_keys.py", "scripts/setup_keys.sh",
+    "scripts/hub_bootstrap.py", "scripts/run_moments_web.sh", "scripts/watch-bot.sh",
+    "scripts/selfcheck-test-mode.sh", "scripts/install_compact_hook.py",
+    "scripts/compact_group_context.py", "scripts/patch_self_initiate.py",
+    "moments/image.py", "channels/chenlulu/.claude/settings.json",
 ]
 
 
@@ -153,3 +173,25 @@ def test_沙箱子进程导入冒烟(tmp_path):
                        env=env, cwd=str(tmp_path), capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout.strip().splitlines()[-1]) == [], r.stdout
+
+
+def _tracked_py_files():
+    out = subprocess.run(["git", "ls-files", "-z", "--", "*.py"], cwd=str(_ROOT),
+                         capture_output=True, check=True).stdout.decode("utf-8")
+    return [_ROOT / f for f in out.split("\0") if f and (_ROOT / f).is_file()]
+
+
+def test_全仓没有文件import已删模块():
+    files = _tracked_py_files()
+    assert len(files) > 100, "git ls-files 只拿到 %d 个 .py，收集可能失效" % len(files)
+    hits = []
+    for path in files:
+        for name in _imported_names(path):
+            if any(name == m or name.startswith(m + ".") for m in REPO_BANNED_IMPORTS):
+                hits.append("%s: %s" % (path.relative_to(_ROOT).as_posix(), name))
+    assert hits == [], "仓内还在 import 已删模块：\n" + "\n".join(hits)
+
+
+def test_已删路径都不存在():
+    left = [p for p in REMOVED_PATHS if (_ROOT / p).exists()]
+    assert left == [], left

@@ -473,7 +473,7 @@ def alias_occupied(providers, aliases, exclude_id=None):
 
 
 def settings_path():
-    """写哪份 settings.json —— 口径与 dispatcher/provider_watch.ts:23-25 settingsPath() 逐字一致。
+    """写哪份 settings.json —— 口径与旧 claude 栈盯的那份（settingsPath()，已移到 claude-tgbot 仓）逐字一致。
     不一致就是"写 A 盯 B"，切换永远不生效。
 
     ⚠️ CLAUDE_SETTINGS_PATH 只是本项目 writer/watcher 的接缝，**真 claude CLI 不认它**

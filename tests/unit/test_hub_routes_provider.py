@@ -952,10 +952,10 @@ def test_空的版本印记不当成版本号(c, tmp_path, env):
     assert c.get("/hub/api/provider").get_json()["cliproxy"]["version"] == want
 
 
-def test_版本印记文件名与安装脚本一致():
-    """脚本换个名字而这边没跟上，就会永远读不到、永远报仓库那份。"""
-    sh = (_ROOT / "scripts" / "install_cliproxy.sh").read_text(encoding="utf-8")
-    assert 'STAMP="$CLIPROXY_DIR/%s"' % cliproxy_client.VERSION_STAMP_NAME in sh
+def test_版本印记文件名固定为installed_version():
+    """已装机器上的印记是原安装脚本写下的 ``$CLIPROXY_DIR/.installed-version``；
+    这边换个名字就会永远读不到、永远报仓库那份。"""
+    assert cliproxy_client.VERSION_STAMP_NAME == ".installed-version"
 
 
 # ---------------- 安审 2：201/200 响应也必须过投影层 ----------------

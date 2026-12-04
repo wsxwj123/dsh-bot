@@ -170,7 +170,7 @@ def _read_line(path):
 def _installed_version():
     """"我们装了哪一版" —— 与"正在跑哪一版"在用户手工换二进制时会不一致，如实只报前者。
 
-    先读 ``<cliproxy 目录>/.installed-version``（``install_cliproxy.sh`` 装完写的那行，
+    先读 ``<cliproxy 目录>/.installed-version``（cliproxy 安装时写的那行，安装脚本已移出本仓；
     = **真的装上去的那一版**），读不到才回落仓库里钉的 ``configs/cliproxy.version``
     （抽查 11）。两者会分叉：`git pull` 把仓库钉的版本号更到 v8、但用户没重跑 install，
     只报仓库那份就是在说谎 —— 用户按页面显示的版本去查 changelog 会查错一版。
@@ -1358,7 +1358,7 @@ def bots_create():
 # 这一段原来是「密钥待填」页和它的两条接口。它检查的是旧示例 bot 的三个位置，新系统的
 # bot 用不到，导航上的提示对新系统用户永远消不掉，又与添加 bot 的表单重复，所以整段下线：
 # 三条路径现在都没有路由，页面走框架默认的 404，接口走统一的 not_found。
-# 终端里的 `bash scripts/setup_keys.sh` 与 `scripts/setup_keys.py` 不受影响。
+# 对应的终端向导脚本也已随旧栈一起移出本仓。
 # ======================================================================
 
 # 把仓库根放进搜索路径。这几行原来是给本段那条 `from scripts import …` 兜底的，路由下线后

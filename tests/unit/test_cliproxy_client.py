@@ -546,16 +546,11 @@ def test_config不存在时收权限不抛错(stub, client, tmp_path, monkeypatc
     assert len(stub.openai_compat) == 1
 
 
-def test_config路径口径与hub_bootstrap一致(tmp_path, monkeypatch):
-    """收紧了另一个文件的权限 = 等于没收紧。两处路径必须逐字一样。"""
-    import importlib.util
+def test_config路径口径固定为家目录下cliproxy的config_yaml(tmp_path, monkeypatch):
+    """收紧了另一个文件的权限 = 等于没收紧。cliproxy 自己读写的就是
+    ``$CLAUDE_TGBOT_HOME/cliproxy/config.yaml``（原安装脚本 hub_bootstrap 的口径），这里逐字钉死。"""
     monkeypatch.setenv("CLAUDE_TGBOT_HOME", str(tmp_path / "家"))
-    root = Path(cc.__file__).resolve().parents[1]
-    spec = importlib.util.spec_from_file_location("hb_for_path_check",
-                                                  root / "scripts" / "hub_bootstrap.py")
-    hb = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hb)
-    assert str(hb.cliproxy_dir() / "config.yaml") == cc.config_path()
+    assert cc.config_path() == str(tmp_path / "家" / "cliproxy" / "config.yaml")
 
 
 # ---------------- 抽查 14：列表端点的聚合读要有总预算 ----------------

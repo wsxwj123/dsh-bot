@@ -90,7 +90,7 @@ def _ledger_dialog(path: str, since_ms: int, chat_id: str | None = None) -> list
 def _project_slug_for(bot_dir: str) -> str:
     """Claude Code 官方 slug 规则：绝对路径里**非字母数字字符全部**替换为 '-'。
     覆盖 Windows 的反斜杠/盘符冒号（旧版只换 / 和 . 在 Windows 上会算错=丢记忆）。
-    与 dispatcher/worker-manager.ts 的 projectSlug() 必须同规则。"""
+    旧 claude 栈的 worker（已移到 claude-tgbot 仓）按同一规则落盘，两侧必须一致。"""
     import re as _re
     abs_dir = os.path.abspath(bot_dir)
     return _re.sub(r"[^a-zA-Z0-9]", "-", abs_dir)
@@ -115,7 +115,7 @@ def _bot_namespace(bot_name: str) -> str | None:
 
 def unified_session_uuid(bot_name: str) -> str | None:
     """unified session：每个 bot 只有一个 worker 会话（群+私聊同脑），
-    uuid = uuid5(namespace[bot], "unified")，与 dispatcher/worker-manager.ts 一致。
+    uuid = uuid5(namespace[bot], "unified")，与旧 claude 栈 worker（已移到 claude-tgbot 仓）的取法一致。
     env BOT_NAMESPACE 优先（与 TS 侧对齐——部署时用它免改源码，两侧必须一致）。
 
     worker 的 session jsonl 文件名 = uuid5(namespace, chat_id)，据此可精确定位某个

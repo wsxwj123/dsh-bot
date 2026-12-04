@@ -2,7 +2,7 @@
 
 关键点：
 - 必须 unset CLAUDE_CODE_OAUTH_TOKEN，CLI 才会走 keychain refresh 路径
-  （与现有 kill-idle-workers.sh / restart-bots.sh 同逻辑）
+  （与旧 claude 栈的 worker 启停脚本同逻辑）
 - cwd 用 /tmp/claudebotlife-oneshot（避免误加载某个项目的 CLAUDE.md）
 - 全局 ~/.claude/CLAUDE.md 仍会被加载，1-2k token 开销可接受
 - --no-session-persistence 跳过会话持久化，节省 IO
@@ -318,7 +318,7 @@ def call_aux(prompt: str, timeout: int = 60, json_mode: bool = False,
 
 
 def healthcheck() -> tuple[bool, str]:
-    """install.sh 用：测试 OAuth 是否就绪 + CLI 能否正常工作。"""
+    """测试 OAuth 是否就绪 + CLI 能否正常工作（原供旧安装脚本自检；本仓已无调用方）。"""
     try:
         out = call_claude("仅输出 ok 二字符，不要其他内容。", timeout=30)
         ok = "ok" in out.lower()

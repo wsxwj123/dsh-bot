@@ -6,8 +6,7 @@
 门户的 cliproxy 三键与两把口令都在这个文件里，读法必须只有一份 ——
 两份读法迟早只修好一份（安审 F1 / BUG-21 就是这么来的）。
 
-与 ``scripts/hub_bootstrap.py:parse_env_file`` 是同格式的读侧孪生，**有意不 import 它**：
-``scripts/`` 不是包、且是安装期脚本，运行期的 ``moments/`` 不该反向依赖它。
+``hub.env`` 由旧栈安装流程写出（安装脚本已移出本仓），这里只负责读，不 import 任何安装期脚本。
 读失败一律回空 —— 页面必须能打开（§2 铁律），读不到就是"没配"。
 """
 import os
@@ -23,7 +22,7 @@ def hub_env_path(env=None):
 
 
 def tgbot_home(env=None):
-    """口径与 ``hub_bootstrap.tgbot_home()`` 一致：``CLAUDE_TGBOT_HOME`` 覆盖优先。"""
+    """``CLAUDE_TGBOT_HOME`` 覆盖优先，否则 ``~/.claude-tgbot``（已装机器上的既有位置）。"""
     env = os.environ if env is None else env
     return os.path.expanduser(env.get("CLAUDE_TGBOT_HOME") or "~/.claude-tgbot")
 
