@@ -17,6 +17,7 @@ A 只读校验（失败零副作用）→ B 落盘（可回滚）→ C 注册常
 """
 import contextlib
 import datetime
+import ipaddress
 import json
 import os
 import re
@@ -36,7 +37,7 @@ import requests
 import yaml
 from flask import current_app
 
-from moments import bots_client, config_sources, hub_auth, life_settings, redact, skill_templates
+from moments import bots_client, config_sources, life_settings, redact, skill_templates
 from moments import features as feature_switch
 from moments.provider_model import HubError
 
@@ -200,6 +201,19 @@ def _classify(status, body):
             "bot_id": tg_id if isinstance(tg_id, int) and not isinstance(tg_id, bool) else None}
 
 
+# 原样搬自 moments/hub_auth.py（8765 鉴权门随旧服务下线，17990 只用这一个判定）。
+def is_loopback(host: str) -> bool:
+    """回环判定：ip_address().is_loopback，localhost 显式加入。
+    **解析失败一律按非回环处理（fail-closed）** —— 主机名拼错不能变成"默认放行"。"""
+    h = (host or "").strip().strip("[]")
+    if h.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
 def getme(token):
     """§4.1：**只回业务结果，从不抛**（HTTP 恒 200 由路由层保证）。
 
@@ -210,7 +224,7 @@ def getme(token):
         return {"ok": False, "stage": "malformed"}       # 预检不过，一个请求都不发
     base = api_base()
     parts = urlsplit(base)
-    loopback = hub_auth.is_loopback(parts.hostname or "")
+    loopback = is_loopback(parts.hostname or "")
     if parts.scheme == "http" and not loopback:
         # A1：一次配置手滑（明文 http）就把 token 明文送给第三方。本地预检，不发请求、不回显 base
         return {"ok": False, "stage": "blocked_base"}

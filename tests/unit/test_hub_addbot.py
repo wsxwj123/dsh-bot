@@ -170,6 +170,18 @@ def test_明文http回环放行_桩绑127不受影响(monkeypatch, stub_get):
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.5.6.7", "localhost", "LocalHost", "::1", "[::1]"])
+def test_回环判定_回环地址与localhost算回环(host):
+    """原 hub_auth.is_loopback 的断言迁到 hub_addbot（8765 鉴权门下线，这个判定留在 17990）。"""
+    assert ab.is_loopback(host)
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.7", "not-a-real-host.invalid", "", None])
+def test_回环判定_解析失败按非回环处理(host):
+    """fail-closed：主机名拼错、空值都不能变成"默认放行"。"""
+    assert not ab.is_loopback(host)
+
+
 @pytest.mark.parametrize("status,body,stage,code", [
     (401, {"error_code": 401, "description": "Unauthorized"}, "invalid_token", 401),
     (404, {"error_code": 404}, "invalid_token", 404),

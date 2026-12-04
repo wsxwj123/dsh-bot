@@ -6,8 +6,9 @@
 全局端口注册表按"新系统优先"合并，按名字查到的是新栈那个 17952，通知写进了正确的
 inbox，拉起那一跳却静默失败。
 
-这里用两套 tmp 配置根真读 yml，走完整投递（Flask test_client POST /api/moment，
-以及评论回复那条 _trigger_bot_moment_reply），把实际 POST 的地址记下来断言端口。
+这里用两套 tmp 配置根真读 yml，走 ``moments.post`` 的完整配图投递（``_write_moment_image``：
+取"在跑的那份"配置 → 写 inbox → ``_ensure_worker_alive``），把实际 POST 的地址记下来断言端口。
+8765 的发帖与评论回复入口随旧服务下线，同一端口规则只剩 post.py 这一处在用。
 出站 socket 被拦死，万一 _urlopen 注入点失效也连不到真机上的 17802。
 """
 import importlib
@@ -88,21 +89,20 @@ def delivery(tmp_path, monkeypatch):
         "朋友圈库没落到 tmp，停手"
     db.init()
 
-    import moments.web as web
+    import moments.post as post_mod
+    from moments import config_sources
 
-    def post(text):
+    def post(name, text):
+        """按名字取"在跑的那份"配置，走配图投递，返回拉起 worker 实际 POST 的地址。"""
         rec = _Recorder()
-        monkeypatch.setattr(web, "_urlopen", rec)
-        app = web.app
-        app.config["TESTING"] = True
-        # 8765 的 POST /api/moment 自 2026-10-16 回 410（朋友圈搬进壳），投递代码还在：
-        # 在请求上下文里直接调发帖处理函数（不经 before_request），照旧量它拉起 worker 的端口
-        with app.test_request_context("/api/moment", method="POST", json={"text": text}):
-            r = app.make_response(web.api_post_user_moment())
-        assert r.status_code == 200, r.get_data(as_text=True)
+        monkeypatch.setattr(post_mod, "_urlopen", rec)
+        cfg = config_sources.delivery_config_for(name)
+        assert cfg is not None, "%s 没有在跑的那份配置" % name
+        out = post_mod._write_moment_image(name, cfg, 1, text, "public")
+        assert out and str(out).endswith(".json"), out
         return rec.urls
 
-    return types.SimpleNamespace(legacy=legacy, dsh=dsh, tmp=tmp_path, web=web, post=post)
+    return types.SimpleNamespace(legacy=legacy, dsh=dsh, tmp=tmp_path, post_mod=post_mod, post=post)
 
 
 def _造新旧同名(delivery, *, legacy_port=LEGACY_PORT, dsh_port=DSH_PORT):
@@ -119,15 +119,15 @@ def _造新旧同名(delivery, *, legacy_port=LEGACY_PORT, dsh_port=DSH_PORT):
 def test_旧栈在跑的bot拉起worker打到旧栈端口(delivery):
     legacy_ch, _dsh_ch = _造新旧同名(delivery)
 
-    urls = delivery.post("今天下雨")
+    urls = delivery.post("bot2", "今天下雨")
     print("[真验] 投递拉起 worker 实际 POST：%s" % urls)
 
     # 注册表按名字查到的是新栈那个端口，这条钉住"修前会连错"的事实
-    assert delivery.web._bot_port("bot2") == DSH_PORT
+    assert delivery.post_mod._bot_port("bot2") == DSH_PORT
     assert [urlparse(u).port for u in urls] == [LEGACY_PORT], urls
     assert all(urlparse(u).path == "/ensure_worker" for u in urls), urls
     # 通知本体照旧写进旧栈那份的 inbox
-    assert len(list((legacy_ch / "chats" / "77" / "inbox").glob("user-moment-*.json"))) == 1
+    assert len(list((legacy_ch / "chats" / "77" / "inbox").glob("moment-image-*.json"))) == 1
 
 
 def test_新栈在跑的bot拉起worker打到新栈端口(delivery):
@@ -136,24 +136,21 @@ def test_新栈在跑的bot拉起worker打到新栈端口(delivery):
     _write_bot(delivery.dsh, "bot4", display_name="陈露露", dispatcher_port=DSH_PORT,
                bot_channel_path=dsh_ch, chat_id="77")
 
-    urls = delivery.post("在吗")
+    urls = delivery.post("bot4", "在吗")
 
     assert [urlparse(u).port for u in urls] == [DSH_PORT], urls
 
 
-def test_评论回复那条路径也用这份配置的端口(delivery, monkeypatch):
-    """_trigger_bot_moment_reply 手里同样是"在跑的那份"配置。"""
+def test_直接拉起时也用传入这份配置的端口(delivery, monkeypatch):
+    """``_ensure_worker_alive`` 收到 cfg 就用 cfg 自己的 dispatcher_port，不按名字查注册表。"""
     legacy_ch, _dsh_ch = _造新旧同名(delivery)
     cfg = {"_bot_id": "bot2", "id": "bot2", "bot_channel_path": str(legacy_ch),
            "chat_id": "77", "dispatcher_port": LEGACY_PORT}
     rec = _Recorder()
-    monkeypatch.setattr(delivery.web, "_urlopen", rec)
+    monkeypatch.setattr(delivery.post_mod, "_urlopen", rec)
 
-    r = delivery.web._trigger_bot_moment_reply(
-        cfg, {"id": 1, "text": "下雨了", "visibility": "public", "bot_id": "bot2"},
-        "你好", 5, "我")
+    delivery.post_mod._ensure_worker_alive("bot2", "77", str(legacy_ch), cfg)
 
-    assert r and str(r).endswith(".json"), r
     assert [urlparse(u).port for u in rec.urls] == [LEGACY_PORT], rec.urls
 
 
@@ -162,6 +159,6 @@ def test_env端口覆盖仍然最高优先(delivery, monkeypatch):
     _造新旧同名(delivery)
     monkeypatch.setenv("DISPATCHER_PORT_BOT2", "18099")
 
-    urls = delivery.post("早")
+    urls = delivery.post("bot2", "早")
 
     assert [urlparse(u).port for u in urls] == [18099], urls

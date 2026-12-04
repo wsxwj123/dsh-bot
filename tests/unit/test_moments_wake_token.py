@@ -3,7 +3,7 @@
 
 旧系统的调度器自 2026-10-11 起给本机接口加了口令（``<频道目录>/.api-token``）。8765 这段
 没带，四只 bot 的唤醒全部被 401 拒掉；当时没在跑的那只就收不到朋友圈、评论、点赞的通知。
-这里只测 ``_ensure_worker_alive`` 发出去的请求：有口令文件就带 ``X-Api-Token``，没有就不带，
+这里只测 ``moments.post._ensure_worker_alive``（8765 下线后唯一的拉起出口）发出去的请求：有口令文件就带 ``X-Api-Token``，没有就不带，
 口令不进日志。出站一律走替身，不连网络。
 """
 import importlib
@@ -62,7 +62,7 @@ def web(tmp_path, monkeypatch):
     importlib.reload(db)
     assert Path(db.DB_PATH).resolve() == (tmp_path / "state.db").resolve()
     db.init()
-    import moments.web as w
+    import moments.post as w
     monkeypatch.setattr(w.config_sources, "is_running", lambda bot_id: True)
     monkeypatch.setattr(w, "_bot_port", lambda bot_id, cfg=None: 18999)
     return w

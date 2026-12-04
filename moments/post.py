@@ -593,6 +593,89 @@ def _gen_image_novelai(bot_id: str, bot_cfg: dict, moment_id: int,
     _write_moment_image(bot_id, bot_cfg, moment_id, text, visibility)
 
 
+# ── 投递：网关 bot 走网关，其余写 inbox 后 POST /ensure_worker ─────────────────────
+# 以下函数原样搬自 moments/web.py（8765 旧服务下线前的唯一活引用），日志前缀保持原文。
+from moments import config_sources  # noqa: E402
+# bot 端口：唯一事实源 = bots_registry（扫 configs/*.yml），加 bot 零代码改动。
+# 直接用 bots_client.bot_port 而不再自建派生表：那张表是导入期快照，
+# 既看不见新加的 bot，也漏掉了 DISPATCHER_PORT_<BOT> 覆盖（探活认、这里不认，两处不一致）。
+# 混跑期投递路径手里有 bot 的"在跑的那份"配置，端口以那份自己的 dispatcher_port 为准，
+# 注册表按名字查的是"新系统优先"那份，旧栈还在跑的 bot 会连到新栈的端口上。
+from moments.bots_client import bot_port as _bot_port  # noqa: E402
+import urllib.request  # noqa: E402
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """拉起请求遇到跳转不跟：跳转会把口令头原样带到 Location 指的地方。3xx 照常当失败抛出。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# HTTP 注入点（INTERFACE §10.4），测试换成记录器。默认出口只连本机：不走代理（这台机器常驻
+# http_proxy，默认 opener 会把发往 127.0.0.1 的请求连同口令头交给代理）、不跟跳转（安审 S2）。
+_urlopen = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect).open
+
+
+def _dispatcher_token(bot_dir) -> str:
+    """旧系统调度器的本机接口自 2026-10-11 起要口令：``<频道目录>/.api-token``，一行。
+
+    每次现读、不缓存（调度器启动时文件不在会自己生成一份新的）。读不到、是空的就回空串，
+    调用方按"不带口令"发，行为与以前相同。口令只进请求头，不进日志、不进报错。
+
+    只认可见 ASCII（中间可以有空格）。含换行、回车或别的控制字符的（非 ASCII 同理）当无效、
+    回空串：这种值进请求头时 http.client 会抛错，错误消息里带着口令原文。
+    """
+    try:
+        with open(os.path.join(bot_dir, ".api-token"), encoding="utf-8") as f:
+            token = f.read().strip()
+    except (OSError, UnicodeError, TypeError):
+        return ""
+    return token if all(" " <= c <= "~" for c in token) else ""
+
+
+def _ensure_worker_alive(bot_id: str, chat_id: str, bot_dir: str, cfg: dict = None):
+    """POST 该 bot dispatcher 的 /ensure_worker：查活+拉起原子完成（跨平台，替代 tmux）。
+    session uuid/slug 由 dispatcher 内部算，这里不再猜（旧版按 mtime 猜 uuid + 手拼
+    slug 是丢记忆隐患，且旧 per-chat 会话名根本匹配不上 unified worker）。
+
+    停用的 bot（需求⑤）不拉起。判"停用"问的是 ``config_sources.is_running`` ——
+    全仓唯一那处"算不算在跑"，不再是一次只扫旧根的单根判定。
+
+    ``cfg`` 传 bot 的"在跑的那份"配置时，端口用这份自己的 ``dispatcher_port``。
+    混跑期同名 bot 两套根里各有一份，全局注册表按"新系统优先"合并，旧栈还在跑的
+    bot 会查到新栈那个没人听的端口（真机实测 bot2 旧栈 17802 在听、新栈 17952 拒连），
+    通知写进了正确的 inbox，拉起那一跳却静默失败。"""
+    if not config_sources.is_running(bot_id):
+        sys.stderr.write(f"[moments.web] {bot_id} stopped, skip\n")
+        return None
+    port = _bot_port(bot_id, cfg)
+    if not port:
+        sys.stderr.write(f"[ensure_worker] 未知 bot {bot_id}，跳过 spawn\n")
+        return
+    try:
+        token = _dispatcher_token(bot_dir)
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/ensure_worker", method="POST",
+            headers={"X-Api-Token": token} if token else {})
+        _urlopen(req, timeout=5)
+    except Exception as e:
+        # 只记类名：异常消息可能带着请求头原文（口令）
+        sys.stderr.write(f"[ensure_worker] {bot_id} 失败(dispatcher 未起?): {type(e).__name__}\n")
+
+
+def _deliver_dsh(bot_dir: str, chat_id: str, text: str, source: str, key: str) -> bool:
+    """新系统（dsh-bot 网关）的 bot：通知投给网关（命令换成工具用法），返回 True；旧系统的 bot 返回 False，照旧写 inbox。"""
+    import gateway_client
+    if not gateway_client.available(bot_dir):
+        return False
+    try:
+        return gateway_client.inject(bot_dir, chat_id, gateway_client.for_dsh(text), source, key)
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write(f"[moments.web] 投给网关失败：{type(e).__name__}\n")
+        return True  # 新系统的 bot 不再写 inbox（没有人读）
+
+
 def _write_moment_image(bot_id: str, bot_cfg: dict, moment_id: int,
                         text: str, visibility: str) -> str | None:
     """写 <bot_dir>/chats/<chat>/inbox/moment-image-<ms>.json 并拉活 worker，返回文件路径。
@@ -628,7 +711,6 @@ def _write_moment_image(bot_id: str, bot_cfg: dict, moment_id: int,
         f"- 完成 set_image 后即结束本任务"
     )
     ms = int(time.time() * 1000)
-    from moments.web import _deliver_dsh
     if _deliver_dsh(bot_dir, chat_id, inbox_text, "moment_image", f"moment-image:{moment_id}"):
         return "gateway"
     fname = os.path.join(inbox, f"moment-image-{ms}.json")
@@ -642,7 +724,6 @@ def _write_moment_image(bot_id: str, bot_cfg: dict, moment_id: int,
     }
     with open(fname, "w", encoding="utf-8") as f:
         _json.dump(payload, f, ensure_ascii=False)
-    from moments.web import _ensure_worker_alive
     # 端口用 bot_cfg 自己的（在跑的那份），全局注册表对跑在旧栈的 bot 会查到新栈端口
     _ensure_worker_alive(bot_id, chat_id, bot_dir, bot_cfg)
     return fname

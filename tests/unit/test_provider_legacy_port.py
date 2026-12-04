@@ -2,16 +2,16 @@
 """旧 provider 面板（管 8770 provider-proxy 的那套）那几个模块自身的回归，以及它已从管理台摘掉。
 
 三块：① 路径解析的默认值与 env 覆盖（默认必须指向**旧仓**那份）；
-② provider_config 的读写与校验（全部落 tmp_path，绝不碰旧仓/机主真实文件）；
+② provider_config 的读入口（全部落 tmp_path，绝不碰旧仓/机主真实文件）；
 ③ 管理台已经不再提供这一套：十五条旧接口不在路由清单里，旧页面的地址只剩一条跳转，
    管理台应用不再导入这几个模块（INTERFACE-旧系统供应商入口 §4、§5、§6）。
 
-①② 量的是模块自己的函数，模块文件都还留在原处，所以原样保留。③ 原先量的是「蓝图注册后
+①② 量的是模块自己的函数，模块文件都还留在原处，所以原样保留。legacy-stack-removal 批 1 把
+两个模块原地瘦身到只剩 aux_llm 读路径，测写入口、bot 绑定、channels 发现的用例随之删除。③ 原先量的是「蓝图注册后
 新旧两套 provider 页 URL 共存」，这一批把旧的那套下线了，预期随之反过来。
 
 不联网、不起 HTTP、不发探针。
 """
-import json
 import os
 import sys
 from pathlib import Path
@@ -52,16 +52,8 @@ def legacy_env(monkeypatch, tmp_path):
     monkeypatch.setenv("CLAUDEBOT_PROXY_LAUNCHCTL", "off")
     # 模块级常量是导入期快照（与生产一致），测试里显式对齐
     monkeypatch.setattr(pc, "PROVIDERS_PATH", str(configs / "providers.json"))
-    monkeypatch.setattr(pc, "CHANNELS_ROOT", str(channels))
     return {"configs": configs, "channels": channels, "bot_dir": bot_dir,
             "providers": configs / "providers.json", "proxy_dir": proxy_dir}
-
-
-def _entry(**over):
-    e = {"id": "p1", "name": "P1", "base_url": "https://api.example.com/v1",
-         "api_key": "sk-test-123", "models": ["m1"], "protocol": "anthropic"}
-    e.update(over)
-    return e
 
 
 # ── ① 路径解析 ─────────────────────────────────────────────────────────────
@@ -86,12 +78,10 @@ def test_provider_config_constant_follows_default_rule():
 
 def test_legacy_config_loader_defaults(monkeypatch):
     monkeypatch.delenv("CLAUDEBOT_CONFIG_DIR", raising=False)
-    monkeypatch.delenv("CLAUDEBOT_CHANNELS_ROOT", raising=False)
     assert lcl.config_dir() == os.path.join(provider_paths.legacy_root(), "configs")
-    assert lcl.channels_dir() == os.path.expanduser("~/.claude/channels")
 
 
-# ── ② 读写与校验 ───────────────────────────────────────────────────────────
+# ── ② 读入口 ─────────────────────────────────────────────────────────────
 
 def test_load_providers_missing_file_is_empty(legacy_env):
     assert pc.load_providers() == {"providers": [], "bindings": {}}
@@ -101,41 +91,6 @@ def test_load_providers_corrupt_raises(legacy_env):
     legacy_env["providers"].write_text("{not json", encoding="utf-8")
     with pytest.raises(pc.ProvidersCorrupt):
         pc.load_providers()
-
-
-def test_upsert_validation_and_roundtrip(legacy_env):
-    entry, err = pc.upsert_provider(_entry())
-    assert err is None and entry and entry["id"]
-    assert "api_key" not in entry                    # HTTP 出口形状：脱敏
-    assert pc.upsert_provider(_entry(name="x", base_url="ftp://bad"))[1]
-    assert pc.upsert_provider({"base_url": "https://a.example"})[1] == "name required"
-    raw = json.loads(legacy_env["providers"].read_text(encoding="utf-8"))
-    assert raw["providers"][0]["api_key"] == "sk-test-123"   # 明文只落清单
-    assert raw["proxy"]["instance_key"]                      # 汇口第 0 步
-    assert not (legacy_env["proxy_dir"] / "config.yaml").exists()   # 无 proxy provider：零落盘
-
-
-def test_set_bot_provider_writes_into_tmp_channels(legacy_env):
-    result, err = pc.set_bot_provider("chanbot", _entry(), "m1")
-    assert err is None and result
-    sp = legacy_env["bot_dir"] / ".claude" / "settings.json"
-    doc = json.loads(sp.read_text(encoding="utf-8"))
-    assert doc["env"]["ANTHROPIC_BASE_URL"] == "https://api.example.com/v1"
-    assert doc["env"]["ANTHROPIC_MODEL"] == "m1"
-    raw = json.loads(legacy_env["providers"].read_text(encoding="utf-8"))
-    assert raw["bindings"]["chanbot"]["provider_id"] == "p1"
-    assert raw["bindings"]["chanbot"]["pending_restart"] is True
-    assert pc.set_bot_provider("nope", _entry(), "m1")[1].startswith("unknown bot")
-
-
-def test_set_bot_provider_rejects_bot_dir_outside_channels_root(legacy_env, tmp_path):
-    outside = tmp_path / "outside"
-    (outside / ".claude").mkdir(parents=True)
-    (legacy_env["configs"] / "evil.yml").write_text(
-        "bot_channel_path: %s\n" % outside, encoding="utf-8")
-    _, err = pc.set_bot_provider("evil", _entry(), "m1")
-    assert err                                       # 越界拒写
-    assert not (outside / ".claude" / "settings.json").exists()
 
 
 # ── ③ 管理台已经把这一套摘掉 ───────────────────────────────────────────────
