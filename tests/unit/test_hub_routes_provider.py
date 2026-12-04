@@ -835,8 +835,8 @@ def test_改生效中的provider不会自己把自己锁死(c, stub):
 # ---------------- BUG-24：自愈不许挂在蓝图注册（= import）上 ----------------
 
 def test_只挂蓝图不跑自愈_import不得改cliproxy(env, stub, capfd):
-    """moments/post.py 也 import moments.web —— 挂在注册上等于每个 bot 进程
-    起来都替门户改一遍 cliproxy 的 prefix，多个 bot 同起还会互相盖。"""
+    """蓝图注册发生在 import 期 —— 挂在注册上等于每个 import 了 moments.web 的进程
+    起来都替门户改一遍 cliproxy 的 prefix，多个进程同起还会互相盖。"""
     stub.seed_openai_block(name="a", alias=ALIAS)
     stub.seed_openai_block(name="b", base_url="https://gw.example.com/v1",
                            upstream="glm-4.6", alias=ALIAS)

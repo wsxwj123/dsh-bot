@@ -57,6 +57,8 @@ CASES = [
     ("full_seams", _G_OK, _P1, "full", _OK_OPENAI),
     # 只设既有的 CLAUDEBOT_CONFIG_DIR：导入放行，_global.yml 从那里读，清单仍走旧仓根
     ("config_dir_only", _G_OK, _P1, "config_dir", _OK_OPENAI),
+    # 只设 CLAUDEBOT_GLOBAL_CFG：aux_llm 从它指的文件读；旧仓默认位置那份是空块，读错就会回 no_config
+    ("global_cfg_only", _G_OK, _P1, "global_cfg", _OK_OPENAI),
 ]
 
 _PROBE = (
@@ -85,6 +87,12 @@ def test_aux_target_矩阵与瘦身前一致(tmp_path, name, global_yml, provide
         alt.mkdir()
         global_path = alt / "_global.yml"
         env["CLAUDEBOT_CONFIG_DIR"] = str(alt)
+    elif mode == "global_cfg":
+        (cfg / "_global.yml").write_text("aux_llm: {}\n", encoding="utf-8")
+        alt = tmp_path / "g"
+        alt.mkdir()
+        global_path = alt / "custom.yml"
+        env["CLAUDEBOT_GLOBAL_CFG"] = str(global_path)
     elif mode == "only_provider_path":
         env["CLAUDEBOT_PROVIDER_PATH"] = str(providers_path)
     elif mode == "full":

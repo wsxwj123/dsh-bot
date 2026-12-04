@@ -128,9 +128,9 @@ def _parse_json_loose(raw: str) -> dict:
 
 # ── 朋友圈（辅助生成）全局供应商 ─────────────────────────────────────────
 # aux_llm 块在旧仓 _global.yml、**所有 bot 共用一份**（与 bot 自己的 provider 绑定无关）。
-# 每次调用现读、不缓存，改完立即生效。面板写入口是 legacy_config_loader.set_global_aux_llm，
-# 故这里也读 legacy_config_loader（它认 CLAUDEBOT_GLOBAL_CFG 接缝；新系统 config_loader
-# 读的是本仓 configs/，不是 aux_llm 的落点）。
+# 每次调用现读、不缓存，改完立即生效。写入口在旧仓（本仓只读），这里经 legacy_config_loader
+# 读取（它认 CLAUDEBOT_GLOBAL_CFG 接缝；新系统 config_loader 读的是本仓 configs/，
+# 不是 aux_llm 的落点）。
 
 
 def _aux_log(line: str) -> None:

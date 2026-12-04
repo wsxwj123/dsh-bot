@@ -103,7 +103,11 @@ def panel(tmp_path, monkeypatch):
     assert Path(db.DB_PATH).resolve() == (tmp_path / "state.db").resolve(), "朋友圈库没落到 tmp，停手"
     db.init()
     import moments.web as web
+    from moments import post as post_mod
     monkeypatch.setattr(web, "_urlopen", _Recorder())
+    # 配图通知的拉起出口在 post.py 自己那份 _urlopen，同样换成替身（不靠 socket 拦截兜底）
+    post_rec = _Recorder()
+    monkeypatch.setattr(post_mod, "_urlopen", post_rec)
     monkeypatch.chdir(cwd)
 
     def bot(name, channel):
@@ -114,7 +118,8 @@ def panel(tmp_path, monkeypatch):
         return {"_bot_id": name, "id": name, "bot_channel_path": channel, "chat_id": CHAT,
                 "dispatcher_port": 17961}
 
-    return types.SimpleNamespace(home=home, cwd=cwd, web=web, bot=bot, tmp=tmp_path)
+    return types.SimpleNamespace(home=home, cwd=cwd, web=web, bot=bot, tmp=tmp_path,
+                                 post_rec=post_rec)
 
 
 def _inbox(channel, pattern):
@@ -155,6 +160,7 @@ def test_发圈后的配图通知_波浪号写法_落在家目录底下且工作
     files = _inbox(panel.home / "chan" / "x", "moment-image-*.json")
     assert len(files) == 1 and str(out) == str(files[0]), (out, files)
     assert list(panel.cwd.iterdir()) == []
+    assert [u.rsplit("/", 1)[-1] for u in panel.post_rec.urls] == ["ensure_worker"], panel.post_rec.urls
 
 
 @pytest.mark.parametrize("missing", [None, "", "   "], ids=["no-key", "empty", "blank"])

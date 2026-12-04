@@ -685,7 +685,6 @@ def _write_moment_image(bot_id: str, bot_cfg: dict, moment_id: int,
     if bot_id in disabled_ids_safe():
         sys.stderr.write(f"[moments.post] {bot_id} stopped, skip\n")
         return None
-    from moments import config_sources
     bot_dir = config_sources.channel_dir(bot_cfg)   # 展开开头的 ~（§14）
     if not bot_dir:
         raise KeyError("bot_channel_path")          # 没写频道目录：与以前一样投不了

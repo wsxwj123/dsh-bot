@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 TOKEN = "tok-FAKE-wake-0123456789abcdef"
-#: 真的 connect：取在 web 夹具把它换成「拦网络」之前。只有要连本机回环假件的那一条用它。
+#: 真的 connect：取在 post_mod 夹具把它换成「拦网络」之前。只有要连本机回环假件的那一条用它。
 _REAL_CONNECT = socket.socket.connect
 
 
@@ -42,7 +42,7 @@ class _Recorder:
 
 
 @pytest.fixture
-def web(tmp_path, monkeypatch):
+def post_mod(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / ".claude" / "channels").mkdir(parents=True)
     for d in ("configs-legacy", "configs-dsh"):
@@ -68,44 +68,44 @@ def web(tmp_path, monkeypatch):
     return w
 
 
-def _wake(web, monkeypatch, bot_dir, fail=None):
+def _wake(post_mod, monkeypatch, bot_dir, fail=None):
     rec = _Recorder(fail)
-    monkeypatch.setattr(web, "_urlopen", rec)
-    web._ensure_worker_alive("lili", "77", str(bot_dir))
+    monkeypatch.setattr(post_mod, "_urlopen", rec)
+    post_mod._ensure_worker_alive("lili", "77", str(bot_dir))
     assert len(rec.reqs) == 1
     return rec.reqs[0]
 
 
-def test_有口令文件_请求头带上口令_去掉首尾空白(web, monkeypatch, tmp_path):
+def test_有口令文件_请求头带上口令_去掉首尾空白(post_mod, monkeypatch, tmp_path):
     ch = tmp_path / "ch"; ch.mkdir()
     (ch / ".api-token").write_text("  %s\n" % TOKEN, encoding="utf-8")
-    req = _wake(web, monkeypatch, ch)
+    req = _wake(post_mod, monkeypatch, ch)
     assert req.full_url == "http://127.0.0.1:18999/ensure_worker"
     assert req.get_method() == "POST"
     assert req.get_header("X-api-token") == TOKEN
 
 
-def test_每次现读_文件换了内容下一次就用新的(web, monkeypatch, tmp_path):
+def test_每次现读_文件换了内容下一次就用新的(post_mod, monkeypatch, tmp_path):
     ch = tmp_path / "ch"; ch.mkdir()
     (ch / ".api-token").write_text("old-token", encoding="utf-8")
-    assert _wake(web, monkeypatch, ch).get_header("X-api-token") == "old-token"
+    assert _wake(post_mod, monkeypatch, ch).get_header("X-api-token") == "old-token"
     (ch / ".api-token").write_text(TOKEN, encoding="utf-8")
-    assert _wake(web, monkeypatch, ch).get_header("X-api-token") == TOKEN
+    assert _wake(post_mod, monkeypatch, ch).get_header("X-api-token") == TOKEN
 
 
 @pytest.mark.parametrize("content", [None, "", "  \n"])
-def test_没有口令文件或是空的_照旧不带请求头(web, monkeypatch, tmp_path, content):
+def test_没有口令文件或是空的_照旧不带请求头(post_mod, monkeypatch, tmp_path, content):
     ch = tmp_path / "ch"; ch.mkdir()
     if content is not None:
         (ch / ".api-token").write_text(content, encoding="utf-8")
-    req = _wake(web, monkeypatch, ch)
+    req = _wake(post_mod, monkeypatch, ch)
     assert req.get_header("X-api-token") is None
 
 
-def test_被拒时日志里没有口令(web, monkeypatch, tmp_path, capsys):
+def test_被拒时日志里没有口令(post_mod, monkeypatch, tmp_path, capsys):
     ch = tmp_path / "ch"; ch.mkdir()
     (ch / ".api-token").write_text(TOKEN, encoding="utf-8")
-    _wake(web, monkeypatch, ch, fail=OSError("HTTP Error 401: Unauthorized"))
+    _wake(post_mod, monkeypatch, ch, fail=OSError("HTTP Error 401: Unauthorized"))
     out = capsys.readouterr()
     assert "ensure_worker" in out.err and "lili" in out.err
     assert TOKEN not in out.err and TOKEN not in out.out
@@ -116,17 +116,17 @@ def test_被拒时日志里没有口令(web, monkeypatch, tmp_path, capsys):
 @pytest.mark.parametrize("bad", ["tok\nX-Other: 1", "tok\rmore", "tok\x00x", "tok\tx", "tok\x1bx",
                                  "tok\x7fx", "tok-\u00e9"],
                          ids=["换行", "回车", "空字符", "制表符", "ESC", "DEL", "非ASCII"])
-def test_口令里有换行_回车或别的控制字符_当无效_不带请求头(web, monkeypatch, tmp_path, bad):
+def test_口令里有换行_回车或别的控制字符_当无效_不带请求头(post_mod, monkeypatch, tmp_path, bad):
     ch = tmp_path / "ch"; ch.mkdir()
     (ch / ".api-token").write_text(bad, encoding="utf-8")
-    req = _wake(web, monkeypatch, ch)
+    req = _wake(post_mod, monkeypatch, ch)
     assert req.get_header("X-api-token") is None
 
 
-def test_异常消息里带着口令原文_日志里也没有(web, monkeypatch, tmp_path, capsys):
+def test_异常消息里带着口令原文_日志里也没有(post_mod, monkeypatch, tmp_path, capsys):
     ch = tmp_path / "ch"; ch.mkdir()
     (ch / ".api-token").write_text(TOKEN, encoding="utf-8")
-    _wake(web, monkeypatch, ch, fail=ValueError("Invalid header value b'%s'" % TOKEN))
+    _wake(post_mod, monkeypatch, ch, fail=ValueError("Invalid header value b'%s'" % TOKEN))
     out = capsys.readouterr()
     assert "ensure_worker" in out.err and "lili" in out.err
     assert TOKEN not in out.err and TOKEN not in out.out
@@ -163,7 +163,7 @@ class _Fake:
         self._srv.server_close()
 
 
-def test_默认出口_不走代理_不跟跳转(web, monkeypatch, tmp_path):
+def test_默认出口_不走代理_不跟跳转(post_mod, monkeypatch, tmp_path):
     """环境里有 http_proxy 时拉起请求照样直连本机；对方回跳转也不跟，口令头不会被带去别处。"""
     monkeypatch.setattr(socket.socket, "connect", _REAL_CONNECT)   # 本条要连本机回环上的假件
     target, proxy = _Fake(200), _Fake(200)
@@ -174,10 +174,10 @@ def test_默认出口_不走代理_不跟跳转(web, monkeypatch, tmp_path):
         for k in ("no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY"):
             monkeypatch.delenv(k, raising=False)
         monkeypatch.setattr(urllib.request, "_opener", None)    # 默认 opener 按此刻的环境现建
-        monkeypatch.setattr(web, "_bot_port", lambda bot_id, cfg=None: dispatcher.port)
+        monkeypatch.setattr(post_mod, "_bot_port", lambda bot_id, cfg=None: dispatcher.port)
         ch = tmp_path / "ch"; ch.mkdir()
         (ch / ".api-token").write_text(TOKEN, encoding="utf-8")
-        web._ensure_worker_alive("lili", "77", str(ch))
+        post_mod._ensure_worker_alive("lili", "77", str(ch))
     finally:
         for s in (target, proxy, dispatcher):
             s.stop()
