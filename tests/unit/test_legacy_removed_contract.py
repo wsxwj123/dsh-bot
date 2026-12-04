@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """旧 claude 栈下线的防回归契约（legacy-stack-removal 方案 D 节）。
 
-D 节第 1 条：全仓（``git ls-files '*.py'``）不许 import 已删模块；第 2 条：已删路径逐项不存在。
+D 节第 1 条：全仓（``git ls-files '*.py'``）不许 import 已删模块；第 2 条：已删路径逐项不再被 git 跟踪。
 两张清单随删除批次逐批补，只列已经删掉的东西。
 
 D 节第 3 条是生产入口的导入闭包。入口在这里硬编码（不读 LaunchAgents），
@@ -44,10 +44,10 @@ RETIRED_MODULES = [
 #: 方案 D1：全仓任何 .py 都不许 import 的模块（已删掉的才列；批 2 起）
 REPO_BANNED_IMPORTS = [
     "moments.image", "scripts.hub_bootstrap", "scripts.setup_keys",
-    "scripts.install_compact_hook", "scripts.compact_group_context",
+    "scripts.install_compact_hook", "scripts.compact_group_context", "scripts.patch_self_initiate",
 ]
 
-#: 方案 D2：已删路径（相对仓库根），逐项不许再出现（批 2 起）
+#: 方案 D2：已删路径（相对仓库根），逐项不许再被 git 跟踪（批 2 起）
 REMOVED_PATHS = [
     "dispatcher", "windows", "plist-templates",
     "install.sh", "restart-bots.example.sh", "stop-bots.example.sh",
@@ -192,6 +192,12 @@ def test_全仓没有文件import已删模块():
     assert hits == [], "仓内还在 import 已删模块：\n" + "\n".join(hits)
 
 
-def test_已删路径都不存在():
-    left = [p for p in REMOVED_PATHS if (_ROOT / p).exists()]
+def test_已删路径都不再被跟踪():
+    """按 git 跟踪判断，不看文件系统：本地被 gitignore 的残留（如 dispatcher/node_modules）不算回归。"""
+    left = []
+    for p in REMOVED_PATHS:
+        out = subprocess.run(["git", "ls-files", "--", p], cwd=str(_ROOT),
+                             capture_output=True, text=True, check=True).stdout
+        if out.strip():
+            left.append(p)
     assert left == [], left

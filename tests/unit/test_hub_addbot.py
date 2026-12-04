@@ -552,6 +552,30 @@ def test_register_bun解析不到_是failed且给手工命令(_seams, monkeypatc
     assert "autostart.ts" in step["manual_hint"]
 
 
+def test_register_Windows与其他非mac平台同走跳过_不碰windows脚本(_seams, monkeypatch):
+    """旧栈的 windows/register-tasks.ps1 已移出本仓：nt 上不再起 powershell，
+    返回与其他非 mac 平台逐字一致（skipped/no_launchd + 同一条手工命令）。"""
+    import subprocess as _sp
+    import sys as _sys
+
+    def _no_subprocess(*a, **k):
+        raise AssertionError("非 mac 平台的 register 不该起子进程：%r" % (a,))
+    monkeypatch.setattr(_sp, "run", _no_subprocess)
+    validated = ab._validate(fields())     # 先在本机平台上校验：pathlib 在假 nt 下建不出路径对象
+    with monkeypatch.context() as m:
+        m.setattr(_sys, "platform", "linux")
+        m.setattr(os, "name", "posix")
+        other = ab.register(dict(validated))
+    with monkeypatch.context() as m:
+        m.setattr(_sys, "platform", "win32")
+        m.setattr(os, "name", "nt")
+        win = ab.register(dict(validated))
+    assert win == other
+    assert win["state"] == "skipped" and win["detail"] == "no_launchd"
+    assert "windows" not in json.dumps(win, ensure_ascii=False).lower()
+    assert not hasattr(ab, "_register_task")
+
+
 def test_register_两条命令_装的是新根那份yml(_seams, fake_bun):
     step = ab.register(ab._validate(fields()))
     assert step == {"name": "register", "state": "done"}

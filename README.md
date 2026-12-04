@@ -5,7 +5,7 @@
 - **想装 Claude Code 当大脑的 claude 版**：去 [`euphoriaaaaaa1/claude-tgbot`](https://github.com/euphoriaaaaaa1/claude-tgbot)。本仓已不再提供 claude 版的安装、启停和 Windows 计划任务脚本。
 - **安装与命令**：见 [`gateway/README.md`](gateway/README.md)（装 dsh、生成密钥模板、从示例人设建 bot、启动与查看状态）。
 - **从 claude 版切过来**：见 [`docs/dsh-migration/CUTOVER.md`](docs/dsh-migration/CUTOVER.md)。
-- **示例人设**：`channels/chenlulu/`（陈露露，35 岁小学语文老师，慢热高冷，从陌生人起步），可用 `bun gateway/scripts/setup.ts bot <名> --from channels/chenlulu` 建一只 bot；填空模板在 `channels/_persona_template/`。
+- **示例人设**：`channels/chenlulu/`（陈露露，35 岁小学语文老师，慢热高冷，从陌生人起步），可用 `bun gateway/scripts/setup.ts bot <名> --from channels/chenlulu` 建一只 bot（人设等文件复制到 `~/.dsh-bot/bots/<名>/channel/`，配置生成在 `~/.dsh-bot/configs/<名>.yml`；设了 `DSH_BOT_HOME` 就以它代替 `~/.dsh-bot`）。示例目录只带 `.env.example`，setup 会提示缺 `.env`，属正常：建好后在 `~/.dsh-bot/bots/<名>/channel/.env` 写一行 `TELEGRAM_BOT_TOKEN=<@BotFather 给的令牌>`，再把同目录 `access.json` 里 `allowFrom` 的占位符 `YOUR_TELEGRAM_USER_ID` 改成你自己的 Telegram 数字 id，然后跑 `setup.ts check` 自检。填空模板在 `channels/_persona_template/`。
 
 > ⚠️ 成人向角色扮演项目，仅供授权的个人娱乐用途。请遵守当地法律与 Telegram / 模型服务条款。
 
@@ -17,7 +17,7 @@
 2. **生成令牌**：把一个随机串写进 `~/.config/claude-dsh-console/adapter.token`，权限 `0600`。适配服务启动时读这个文件，不存在或为空就拒绝启动；令牌只进请求头，不打印、不进日志。
 3. **在管理台里填地址**：管理台那边设 `CONSOLE_DSH_ADAPTER_URL=http://127.0.0.1:17990`，`CONSOLE_ADAPTER_TOKEN_FILE` 指向上面的令牌文件。
 
-验证：`curl -H "Authorization: Bearer $(cat ~/.config/claude-dsh-console/adapter.token)" http://127.0.0.1:17990/adapter/v1/meta`，返回 `{"backend":"dsh","adapter":"v1",...}` 就是通了。
+验证（令牌经进程替换传给 curl，不出现在进程参数里）：`curl -H @<(printf 'Authorization: Bearer %s\n' "$(cat ~/.config/claude-dsh-console/adapter.token)") http://127.0.0.1:17990/adapter/v1/meta`，返回 `{"backend":"dsh","adapter":"v1",...}` 就是通了。
 
 能做什么、每个接口的请求与响应，见 [`docs/console-adapter.md`](docs/console-adapter.md)。几条限制先说清：只提供本机接口，不接受远程连接，管理台和 dsh 必须在同一台机器；开机自启目前只做了 macOS，Linux 和 Windows 要自己用 tmux 或系统服务拉起；dsh 侧的 bot 还需要供应商清单 `~/.dsh-bot/providers.json` 和每只 bot 的 `~/.dsh-bot/configs/<名字>.yml`，这两份得先配好，管理台新建的 bot 才能真的跑起来。
 
@@ -34,13 +34,40 @@
 
 陈露露出厂是陌生人（好感 5 / 信任 5 / NSFW 0），需要慢慢处。
 
-## bot 配置里的两项生活设定
+## 生活作息配置
+
+下面这些键都写在 bot 自己的配置 `~/.dsh-bot/configs/<名>.yml` 里：作息、爱好、寒暑假、生日、冷却这类写在**顶层**，连发合并写在 `gateway:` 段里。配置里若用 `life_config:` 指向另一份 yml，顶层键会从那份读，本文件写了的同名键优先。各键的格式照 `configs/_example.yml` 抄。
+
+### 作息与爱好（她此刻在干嘛）
+
+- `sleep_hours`：睡觉时段，例如 `["00:00-07:30"]`。这些时段不主动找你。
+- `recurring_activities`：每天在干嘛的时间表（上班、午休、自由时间……）。每条可加 `interruptible: false`，表示这段时间忙，不追问你（见下方「被晾追问」）。
+- `personal_hobbies`：爱好，自由时段随机想起。
+- `interest_keywords` + `rss_feeds`（可选）：让她聊到关心的新闻。
+
+你每条私聊交给她时，网关会附上她此刻的状态（在干什么、学期状态），来源就是上面的作息表和下方的校历。没配 `recurring_activities` 的 bot 只会是「自由时间 / 睡觉中」。
+
+### 主动找你聊
+
+`scripts/self_initiate.py` 定时任务每次投递后，按随机间隔安排下一次机会：默认 30 分钟到 24 小时之间，可用顶层 `proactive_cooldown_min_minutes` / `proactive_cooldown_max_minutes`（分钟）改，不写就取全局配置，再没有就是默认值。想念值满时可以提前开口，但距上次投递至少 3 小时、每天最多提前 2 次。
+
+### 连发合并（你连发几条，她当一段话读）
+
+`gateway.burst_window_ms`：对方停手满这么久才把这一波消息一起交给她，默认 `8000`（8 秒），每来一条重新计时；填 `0` 关掉，回到来一条处理一条。`gateway.burst_max_ms`：从第一条起最多攒多久，默认 `0`（不设上限）。
+
+### 被晾追问
+
+私聊里她回完话、你一直没回，她会在约 7 / 25 / 90 分钟（各带随机浮动）三个点各看一次要不要开口：闲着就追问，最多两句，第三次只把「这次被晾了」记下；处在 `interruptible: false` 的时段就不发，只记下被晾多久；在睡觉就顺延。你回一句，这一轮立刻取消。每天最多三轮，群聊不算。
+
+### 功能开关
+
+顶层 `features:` 块，每项填 `true` / `false`，不写就按开处理（`nsfw` 例外，要这只 bot 已有成人内容技能才开）。与本节相关的三项：`moments`（发朋友圈）、`proactive`（主动找你聊）、`life`（生活作息）。管理台的功能开关页写的也是这一块。
 
 ### 寒暑假（老师 / 学生这类角色才需要）
 
 不配这块也能跑，配了才有。**问题是这样的**：程序原本只认法定节假日（元旦春节国庆那些），不知道寒暑假。所以一个老师角色到了七八月，作息表照样把她排在「上课/办公」，她就会在暑假里天天跟你说自己在学校批作业。
 
-在 `configs/<bot>.yml` 里加一块：
+在 bot 配置的顶层加一块：
 
 ```yaml
 school_calendar:
@@ -63,7 +90,7 @@ school_calendar:
 
 ### 年龄别写死（生日字段）
 
-人设里写「27 岁」，一年后还是 27 岁——写死的年龄会随时间变假。改成在 `configs/<bot>.yml` 里填生日，程序每天自己算：
+人设里写「27 岁」，一年后还是 27 岁——写死的年龄会随时间变假。改成在 bot 配置的顶层填生日，程序每天自己算：
 
 ```yaml
 birthday: "1999-03-15"     # YYYY-MM-DD，要加引号，不然 YAML 会当日期对象

@@ -548,7 +548,8 @@ def test_config不存在时收权限不抛错(stub, client, tmp_path, monkeypatc
 
 def test_config路径口径固定为家目录下cliproxy的config_yaml(tmp_path, monkeypatch):
     """收紧了另一个文件的权限 = 等于没收紧。cliproxy 自己读写的就是
-    ``$CLAUDE_TGBOT_HOME/cliproxy/config.yaml``（原安装脚本 hub_bootstrap 的口径），这里逐字钉死。"""
+    ``$CLAUDE_TGBOT_HOME/cliproxy/config.yaml``（原安装脚本 hub_bootstrap 的口径），这里逐字钉死。
+    对照对象已移出本仓，这里只防本侧改名。"""
     monkeypatch.setenv("CLAUDE_TGBOT_HOME", str(tmp_path / "家"))
     assert cc.config_path() == str(tmp_path / "家" / "cliproxy" / "config.yaml")
 

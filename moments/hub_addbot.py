@@ -1331,34 +1331,14 @@ def _register_dsh(fields, deadline=None, stashed=False):
     return _step("register", "done")
 
 
-def _register_task(fields):
-    """Windows：`register-tasks.ps1` 已按 D1-⑥ 遍历注册表，跑一次就把新 bot 带上，
-    不必写单 bot 注册逻辑（它先 Unregister 再注册，天然幂等）。"""
-    script = os.path.join(REPO_ROOT, "windows", "register-tasks.ps1")
-    hint = "powershell -NoProfile -ExecutionPolicy Bypass -File %s" % script
-    if not os.path.isfile(script):
-        return _step("register", "skipped", "register_tasks_missing", manual_hint=hint)
-    try:
-        code = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                               "-File", script], stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=120).returncode
-    except (OSError, subprocess.SubprocessError) as e:
-        return _step("register", "failed", type(e).__name__, manual_hint=hint)
-    if code != 0:
-        return _step("register", "failed", "register_tasks_failed", manual_hint=hint)
-    return _step("register", "done")
-
-
 def register(fields):
     """C 段第 4 步：注册常驻单元并把网关拉起来（§6 register 的分平台口径）。
 
-    darwin 交给 autostart.ts（它自己 bootout + bootstrap）；nt 保留既有 `_register_task`；
-    其余平台 `skipped` + 确切的手工命令走 207。
+    darwin 交给 autostart.ts（它自己 bootout + bootstrap）；其余平台（含 Windows，旧栈的计划任务
+    脚本已移出本仓）一律 `skipped` + 确切的手工命令走 207。
     """
     if sys.platform == "darwin":
         return _register_dsh(fields)
-    if os.name == "nt":
-        return _register_task(fields)
     return _step("register", "skipped", "no_launchd",
                  manual_hint="本机没有 launchd/计划任务，手动拉起：bun %s install <配置文件>"
                              % AUTOSTART_TS)

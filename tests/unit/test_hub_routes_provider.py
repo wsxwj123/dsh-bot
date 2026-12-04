@@ -954,7 +954,7 @@ def test_空的版本印记不当成版本号(c, tmp_path, env):
 
 def test_版本印记文件名固定为installed_version():
     """已装机器上的印记是原安装脚本写下的 ``$CLIPROXY_DIR/.installed-version``；
-    这边换个名字就会永远读不到、永远报仓库那份。"""
+    这边换个名字就会永远读不到、永远报仓库那份。对照对象已移出本仓，这里只防本侧改名。"""
     assert cliproxy_client.VERSION_STAMP_NAME == ".installed-version"
 
 

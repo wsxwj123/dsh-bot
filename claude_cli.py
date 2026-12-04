@@ -318,7 +318,7 @@ def call_aux(prompt: str, timeout: int = 60, json_mode: bool = False,
 
 
 def healthcheck() -> tuple[bool, str]:
-    """测试 OAuth 是否就绪 + CLI 能否正常工作（原供旧安装脚本自检；本仓已无调用方）。"""
+    """测试 OAuth 是否就绪 + CLI 能否正常工作（仅本文件 ``__main__`` 自检使用）。"""
     try:
         out = call_claude("仅输出 ok 二字符，不要其他内容。", timeout=30)
         ok = "ok" in out.lower()
