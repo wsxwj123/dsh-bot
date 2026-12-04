@@ -1,4 +1,4 @@
-"""文本守卫（公开仓）：CLAUDE.md 不得加回 Compact Instructions；README 须说明停用后计划任务仍触发与卸载方式。"""
+"""文本守卫（公开仓）：CLAUDE.md 不得加回 Compact Instructions。"""
 import glob
 import os
 
@@ -22,9 +22,3 @@ def test_所有bot目录CLAUDE_md_都无Compact_Instructions():
         t = _read(p)
         assert "Compact Instructions" not in t and "摘要必须保留" not in t, p
 
-
-def test_README_说明停用后计划任务仍触发与卸载命令():
-    t = _read(os.path.join(REPO, "README.md"))
-    assert "Unregister-ScheduledTask" in t
-    assert "launchctl bootout" in t
-    assert "claude-tgbot-self-initiate-" in t

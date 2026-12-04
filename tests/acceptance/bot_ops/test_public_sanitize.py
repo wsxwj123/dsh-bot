@@ -38,7 +38,6 @@ HOME_WHITELIST = frozenset({
     "/Users/someone",
     "/Users/x",
     "/Users/u",
-    "/Users/john",  # test_install_compact_hook_quote.py 里假路径 "john smith" 的首段
 })
 
 # 行为 3：身份字段位置上的 9 位及以上数字串。

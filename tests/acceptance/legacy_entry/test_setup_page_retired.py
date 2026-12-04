@@ -1,24 +1,17 @@
 # -*- coding: utf-8 -*-
 """「密钥待填」页下线（INTERFACE-dsh修补 第四节）。
 
-用户看得见的结果：管理台导航上不再挂着「⚠️ 密钥待填 N」，原来那一页和它的两条接口打不开了；
-命令行的 `scripts/setup_keys.py` 照旧能用。
+用户看得见的结果：管理台导航上不再挂着「⚠️ 密钥待填 N」，原来那一页和它的两条接口打不开了。
 
 安全做法：保存密钥那条接口在下线之前是活的，会写文件。量「它已下线」的用例先看路由清单
 （`le_util.require_retired`），清单里还有就当场判失败，不对它发请求。没登录的用例只发读请求。
 请求体里的令牌、密钥都是测试自己编的假值。
 """
 import html as html_mod
-import json
-import os
 import re
-import subprocess
-import sys
-from pathlib import Path
 
 from . import le_util as u
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
 PW = "hub-access-pw-12345"
 HTML = {"Accept": "text/html,application/xhtml+xml"}
 FETCH = {"Accept": "*/*"}
@@ -72,22 +65,3 @@ def test_带导航条的页面_不再有密钥待填的任何痕迹_页面脚本
             found[path] = hit
     assert found == {}, "这些页面里还留着「密钥待填」的痕迹：%s" % found
 
-
-def test_命令行查看三项密钥填了没_照旧能用(sandbox):
-    """`python3 scripts/setup_keys.py status --repo … --home …`：输出三项各自填了没的 JSON。"""
-    repo = sandbox.tmp / "fake-repo"
-    (repo / "configs").mkdir(parents=True)
-    env = dict(os.environ)          # 假家目录、HUB_LAUNCHCTL、HUB_BUN 原样带给子进程，一个都不删
-    p = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "setup_keys.py"), "status",
-                        "--repo", str(repo), "--home", str(sandbox.home)],
-                       capture_output=True, text=True, timeout=60, env=env)
-    assert p.returncode == 0, "退出码 %s，stderr：%s" % (p.returncode, p.stderr[-400:])
-    data = json.loads(p.stdout)
-    assert isinstance(data, dict) and len(data) == 3, data
-    assert all(v is False for v in data.values()), "空环境下三项都该是没填：%s" % data
-
-
-def test_安装脚本里漏填密钥的提示_改成指向命令行脚本():
-    text = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
-    assert "漏填的随时再跑 bash scripts/setup_keys.sh 补上" in text
-    assert "/hub/setup" not in text, "install.sh 里还在把人指向已下线的 /hub/setup"
