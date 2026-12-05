@@ -3,6 +3,7 @@
 .last=NOW-100 且 .interval 极大：未停用时随机间隔闸也拦住，绝不会真的生成/外发。
 """
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -109,11 +110,13 @@ def test_中文bot名停用_skip行含中文名(iso):
     assert r.returncode == 0 and "skip: 陈璐璐 disabled" in r.stderr, r.stderr
 
 
-def test_启用bot_无disabled跳过行_间隔闸拦住_不写inbox(iso):
+def test_启用的非网关bot_stderr打印not_dsh跳过行_退出0_不写inbox(iso):
+    # 接口第 6 条：bot2 只在旧配置根（HUB_CONFIGS_DIR），新网关配置目录里没有它 → 不是网关 bot。
+    # .last/.interval 仍预置成间隔闸拦住，只作安全网：万一还走旧流程也不会真的生成/外发。
     _prep(iso, "bot2", "100", 1, enabled=True, last=int(NOW) - 100)
     r = _run(iso, "bot2", "100")
     assert r.returncode == 0, r.stderr
-    assert "disabled" not in r.stderr
+    assert "skip: bot2 不是新网关在跑的 bot（not_dsh）" in r.stderr.splitlines(), r.stderr
     assert _inbox_files(iso, "bot2") == []
 
 
@@ -125,10 +128,15 @@ def test_别的bot的yml坏了_不影响本bot停用判定(iso):
     assert r.returncode == 0 and "skip: bot2 disabled" in r.stderr, r.stderr
 
 
-def test_本bot的yml缺失_视为启用_无disabled跳过行(iso):
+def test_本bot的yml缺失_按非网关bot打印跳过行_退出0_不写inbox(iso):
+    # 接口第 6 条只写了 not_dsh 与「配置读取异常时为异常类名」两种括号内容，没写 yml 缺失归哪一种，
+    # 这里只钉死跳过行的格式（括号内为 not_dsh 或某个异常类名），不钉具体取值。
     sd = _state_dir(iso)
     for suf, val in (("last", int(NOW) - 100), ("interval", 999999999)):
         with open(os.path.join(sd, f"ghost-100.{suf}"), "w") as f:
             f.write(str(val))
     r = _run(iso, "ghost", "100")
-    assert "disabled" not in r.stderr and _inbox_files(iso, "ghost") == []
+    assert r.returncode == 0, r.stderr
+    pat = re.compile(r"^skip: ghost 不是新网关在跑的 bot（[A-Za-z_][A-Za-z0-9_]*）$")
+    assert sum(1 for line in r.stderr.splitlines() if pat.match(line)) == 1, r.stderr
+    assert _inbox_files(iso, "ghost") == []
