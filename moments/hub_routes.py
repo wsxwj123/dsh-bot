@@ -4,7 +4,7 @@
 段固定顺序，段界就是并行分工线，改自己那段别越界：
 
   第 1 段  页面路由        M1 已实现，其余模块只读不改
-  第 2 段  provider CRUD   M3 填（§3 + §5 claude-native）
+  第 2 段  切换锁与补偿    原 provider CRUD 已随 8765 下线，只留第 3 段要用的两项
   第 3 段  OAuth 账户      M5 填（§4）
   第 4 段  bots 状态与重启 M7 填（§6）
   第 5 段  系统参数        二期 N2 填（INTERFACE-hub2 §1–§3、§5）
@@ -12,8 +12,9 @@
 一期四段均已填完，占位用的 ``_todo()`` / 501 施工态已随之删除（501 本就不在 §7 总表里）。
 二期新段一律**往后加**，不插进既有段中间 —— 一期契约一字不改（[hub2] §8）。
 
-鉴权由 ``moments/hub_auth.py`` 的 before_request 统管（``/hub`` 及其子路径全锁），
-本模块不写任何鉴权判断。``/hub/healthz`` 已在 ``hub_auth.install()`` 注册，**不要在这里重复注册**。
+服务这些处理函数的是 17990（``moments/adapter_service.py``）：它先验令牌，再按 ``_HUB_ROUTES``
+名单逐字对路径、直接调这里的函数，本模块不写任何鉴权判断。``hub_bp`` 不挂到任何服务进程上，
+上面的路由声明只给单测把蓝图挂到裸 Flask 上对照用。
 """
 import functools                              # 模块公共区的 _api 要用
 
@@ -26,32 +27,7 @@ hub_bp = Blueprint("hub", __name__)
 # §4.2：OAuth 回调端口的唯一真相表。路由、页面文案、README 三处都从它取，
 # 不在各处各硬编码一遍（[RA] 建议2）。M5 接第 3 段时复用它，别另起一张。
 OAUTH_CALLBACK_PORTS = {"codex": 1455, "antigravity": 51121}
-OAUTH_PROVIDER_LABELS = {"codex": "ChatGPT", "antigravity": "Google（Antigravity）"}
 OAUTH_WAIT_SECONDS = 300        # §4.4 服务端授权等待窗口，页面按它显示倒计时
-
-# DeepSeek 官方（Anthropic 兼容）的预置值 —— /hub/provider 的快捷卡用这一份
-# （原来的密钥页也用过它，那一页已下线）。
-# 它只是一份模板常量：cliproxy 配置里**不预埋半残 entry**（一期契约禁止无 key 残留），
-# 用户填了 key 才走 §3.3 创建 + §3.6 激活这两个既有端点。
-#
-# 端点与模型名的出处（2026-09 查证 DeepSeek 官方文档，不是拍脑袋）：
-#   https://api-docs.deepseek.com/guides/anthropic_api
-#       → base_url 就是 https://api.deepseek.com/anthropic
-#   https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code
-#       → Claude Code 主模型 `deepseek-v4-pro[1m]`、haiku 位 `deepseek-v4-flash`
-#   https://api-docs.deepseek.com/quick_start/pricing
-#       → 现存模型只有 flash / pro / flash-vision-exp，`deepseek-chat` 已下线
-# 取 flash 而不是 pro：§3.0c 的一条 entry 只有一个 upstream_model，主 alias 与 haiku
-# alias 共用它 —— 选 pro 等于让后台摘要也走 pro，既慢又贵；且 `[1m]` 后缀官方没解释含义，
-# 而 anthropic_api 页明写"模型名不认识会**静默降级**到 flash"，写错了不会报错只会悄悄变慢变笨。
-# 想用 pro 的人在「新增来源」表单里自己填，其余三格照抄这里。
-DEEPSEEK_PRESET = {
-    "label": "DeepSeek 官方",
-    "kind": "anthropic",                            # §3.0：走 claude-api-key 块 + base-url
-    "base_url": "https://api.deepseek.com/anthropic",
-    "upstream_model": "deepseek-v4-flash",
-    "model_alias": "claude-sonnet-4-5-20250929",
-}
 
 
 def _api(fn):
@@ -60,7 +36,7 @@ def _api(fn):
 
     **三段共用**（抽查 10：第 2 段的 ``_api`` 与第 3 段的 ``_json_errors`` 原来一字不差
     地各写了一份）。``detail`` 是人读文案，出站还会再过一遍 §0.2 第二层兜底
-    （web.py 的 after_request）。
+    （17990 的 ``adapter_service._hub_scrub``）。
     """
     @functools.wraps(fn)
     def wrapper(*a, **kw):
@@ -93,33 +69,11 @@ def _require_json_object(body):
 # ======================================================================
 # 第 1 段 · 页面路由（M1，已完成）
 #
-# 铁律（§2 末 / [R4D] I1-3）：三个页面在 cliproxy 没跑、settings.json 被手写坏、
+# 铁律（§2 末 / [R4D] I1-3）：页面在 cliproxy 没跑、settings.json 被手写坏、
 # bot 全离线等任何依赖故障下**一律 200 HTML**，数据全部由前端调 /hub/api/* 取。
-# 所以这三个函数**禁止**碰 cliproxy、禁止读 settings.json —— 不碰依赖，
+# 所以页面函数**禁止**碰 cliproxy、禁止读 settings.json —— 不碰依赖，
 # 就不可能被依赖打成 5xx。要加数据请加到 API 端点里，不要加到这里。
 # ======================================================================
-
-
-@hub_bp.get("/hub")
-def hub_home():
-    return render_template("hub.html", nav_active="hub")
-
-
-@hub_bp.get("/hub/provider")
-def hub_provider_page():
-    # 下拉框的 kind 选项从 KIND_SPEC 派生（[RA] 建议2：校验/互转/页面三处同源）。
-    return render_template(
-        "hub_provider.html",
-        nav_active="provider",
-        kinds=provider_model.SUPPORTED_KINDS,
-        default_haiku_alias=provider_model.DEFAULT_HAIKU_ALIAS,
-        deepseek_preset=DEEPSEEK_PRESET,        # 预置模板卡，纯前端预填，见常量处出处注释
-        oauth_providers=[{"id": pid,
-                          "label": OAUTH_PROVIDER_LABELS[pid],
-                          "callback_port": port}
-                         for pid, port in OAUTH_CALLBACK_PORTS.items()],
-        oauth_wait_minutes=OAUTH_WAIT_SECONDS // 60,
-    )
 
 
 @hub_bp.get("/hub/bots")
@@ -128,15 +82,11 @@ def hub_bots_page():
 
 
 # ======================================================================
-# 第 2 段 · 第三方 key provider + Claude 原生订阅（M3 填）
+# 第 2 段 · 切换锁与补偿
 #
-# 契约：INTERFACE §3.2-§3.7、§5；错误码只许用 §7 总表里的。
-# 依赖：M4 的 moments/provider_model.py（校验/互转/落键计算）、
-#       M2 的 moments/cliproxy_client.py（管理 API + set_alias_exclusive）、
-#       moments/settings_io.py（原子写）。
-# 注意 §0.3：cliproxy 三键任一缺失时，GET /hub/api/provider 仍 200
-#       （warnings=["cliproxy_unconfigured"]），其余写端点 503；
-#       claude-native/activate 不碰 cliproxy，不受影响。
+# 原来这里是第三方 key provider 的增删改切与 Claude 原生订阅切换（INTERFACE §3、§5），
+# 随 8765 下线；17990 的名单里没有那些接口。留下的两项是第 3 段 OAuth 账户切换在用的：
+# 写 settings.json 的那把锁，以及改 cliproxy 失败时的补偿。
 # ======================================================================
 
 
@@ -145,46 +95,15 @@ import os                                     # noqa: E402
 import sys                                    # noqa: E402
 import threading                              # noqa: E402
 
-from flask import current_app, request        # noqa: E402
+from flask import current_app                 # noqa: E402
 
-from moments import cliproxy_client, redact, settings_io   # noqa: E402
 from moments.provider_model import HubError   # noqa: E402
-
-# §3.7：未知模型一律按 message 文本判，**不按状态码**（真机回 400、[CPX] 写的是 502，
-# 按码归类会在上游版本一变就把"配置缺失"误报成"上游报错"）。
-ROUTING_HINT = "unknown provider for model"
-
-# §3.2 ㉔：版本读**本地**这份钉死文件（仓库相对，跟随部署目录），cliproxy 没有 version 端点。
-CLIPROXY_VERSION_FILE = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "cliproxy.version")
-
-
-def _read_line(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read().strip() or None
-    except OSError:
-        return None
-
-
-def _installed_version():
-    """"我们装了哪一版" —— 与"正在跑哪一版"在用户手工换二进制时会不一致，如实只报前者。
-
-    先读 ``<cliproxy 目录>/.installed-version``（cliproxy 安装时写的那行，安装脚本已移出本仓；
-    = **真的装上去的那一版**），读不到才回落仓库里钉的 ``configs/cliproxy.version``
-    （抽查 11）。两者会分叉：`git pull` 把仓库钉的版本号更到 v8、但用户没重跑 install，
-    只报仓库那份就是在说谎 —— 用户按页面显示的版本去查 changelog 会查错一版。
-    回落保留是因为没跑过 install 的机器上没有那个印记，报仓库钉的版本仍比 None 有用。
-
-    每次现读：install 升级后不必重启门户；两个文件都是一行字，没有值得缓存的成本。
-    """
-    return (_read_line(cliproxy_client.version_stamp_path())
-            or _read_line(CLIPROXY_VERSION_FILE))
 
 
 @contextlib.contextmanager
 def hold_activate_lock(app=None):
-    """§3.6 A0：**三个写 settings.json 的入口共用的一把非阻塞锁**（§3.6 / §5 / §4.6）。
+    """§3.6 A0：**写 settings.json 的切换共用的一把非阻塞锁**。原来 §3.6 / §5 / §4.6 三个入口
+    共用，前两个随 8765 下线，现在调它的是第 3 段的 §4.6 OAuth 账户切换。
 
     不加锁时两个并发切换会各自基于**旧快照**读-改-写条目表，终态可能两条都带 prefix
     （settings 指的 alias 一个不带 prefix 的条目都没有、haiku 也是 0），而双方都回 200 ——
@@ -207,227 +126,13 @@ def hold_activate_lock(app=None):
         lock.release()
 
 
-def _validated(body, base=None):
-    """§3.3 校验（PATCH 传 base = 原条目字段，请求体是子集）。逃生门默认关。
-
-    §0.1 通则在这里过一道：本段两个收请求体的端点（POST / PATCH provider）都经由它，
-    非 dict 的体到不了下面的逐字段校验。纯函数层自己也有同一道守卫（它是公开函数，
-    谁都能直接调），这里这道是**路由层的契约点**，不是重复。
-    """
-    return provider_model.validate_provider_payload(
-        _require_json_object(body),
-        allow_private=os.environ.get("HUB_ALLOW_PRIVATE_BASE_URL") == "1", base=base)
-
-
-def _settings_now():
-    """读并解析 settings.json（§3.6 A2）。坏文件抛 409 settings_unparsable。"""
-    path = provider_model.settings_path()
-    return path, provider_model.parse_settings(settings_io.read_text(path))
-
-
-def _active_id(port, views):
-    """当前生效的是哪条（§3.2 判定）。settings 读不出/坏了 → None：
-    删除与改动照常放行，不因为一份手写坏的配置把管理台锁死。"""
-    try:
-        _path, settings = _settings_now()
-    except HubError:
-        return None
-    return provider_model.resolve_active(settings, port, views)[0]["id"]
-
-
-@hub_bp.get("/hub/api/provider")
-def provider_list():
-    """§3.2：**恒返回 200**（§2 铁律：页面要能打开），三种依赖故障用 warnings 区分。"""
-    cfg = cliproxy_client.load_config()
-    info = {"running": False, "port": cfg["port"], "version": _installed_version(),
-            # version 与 supported_kinds 都是本地静态知识：没配/没跑照样给，
-            # 否则页面下拉是空的、版本条也空着
-            "supported_kinds": list(provider_model.SUPPORTED_KINDS),
-            "anthropic_compat": cfg["anthropic_compat"]}
-    warnings, providers = [], []
-    if not cfg["configured"]:
-        warnings.append("cliproxy_unconfigured")
-    else:
-        try:
-            client = cliproxy_client.from_env()
-            client.healthz()
-            info["running"] = True              # 拿到 HTTP 响应就算跑着（§0.4 传输层/应用层分界）
-            # 抽查 14：三个块的 GET 加起来给总预算。按 MGMT_TIMEOUT(10s) 逐个算，
-            # 最坏 30s 干转，而 §3.2 的铁律是"列表端点恒 200、故障走 warnings" ——
-            # 拿不到就该早点如实说，不是让用户对着空白页等半分钟。
-            providers = client.providers(timeout=cliproxy_client.LIST_TIMEOUT,
-                                         budget=cliproxy_client.LIST_BUDGET)
-        except HubError as e:
-            providers = []
-            if getattr(e, "upstream_status", None) is not None or e.error == "cliproxy_slow":
-                # 跑着但管理 API 非 2xx / 读不完：§3.2 第四态 ——
-                # running=true + [] + cliproxy_error。healthz 刚回过话，它确实在跑，
-                # 报 cliproxy_down 会把用户支去查进程（查了也没问题）。
-                if getattr(e, "upstream_status", None) is not None:
-                    info["error_status"] = e.upstream_status
-                warnings.append("cliproxy_error")
-            else:
-                info["running"] = False
-                warnings.append(e.error)        # cliproxy_down / cliproxy_unconfigured
-    try:
-        _path, settings = _settings_now()
-    except HubError:
-        settings = None                         # 读不出/坏了：恒 200，故障走 warnings
-    active, warn = provider_model.resolve_active(settings, cfg["port"], providers)
-    warnings.extend(warn)
-    hit = None
-    for p in providers:
-        p["active"] = active["id"] is not None and p["id"] == active["id"]
-        hit = p if p["active"] else hit
-    # 第六个 warning（§3.2）：与 active.kind **正交** —— active 条目的 haiku alias 下
-    # 不带 prefix 的条目数 ≠ 1（0 个 = 后台摘要必 502；≥2 个 = 在多家之间轮询，
-    # 用户只看到"摘要偶尔串味"）。可与 alias_disabled 同时出现，warnings 是数组。
-    if hit and hit["haiku_alias"] and len(_unprefixed(providers, hit["haiku_alias"])) != 1:
-        warnings.append("haiku_conflict")
-    return jsonify({"cliproxy": info, "active": active,
-                    "providers": providers, "warnings": warnings})
-
-
-@hub_bp.post("/hub/api/provider")
-@_api
-def provider_create():
-    """§3.3：校验 → 查重 → 写 cliproxy 一处（台账已删，没有第二个存储要对账）。
-
-    与 activate 共用同一把锁（BUG-23）：新增走的是"读整块 → append → 整块 PUT"，
-    与并发的 activate/PATCH/DELETE 交错时，后写的那份基于**旧快照**，
-    能把对方刚写下去的整条覆盖掉（含它的上游明文 key）。校验放在锁外没意义，
-    真正要串起来的是读-改-写这一整段。
-    """
-    p = _validated(request.get_json(silent=True))
-    client = cliproxy_client.from_env()
-    with hold_activate_lock():
-        return _create_locked(client, p)
-
-
-def _create_locked(client, p):
-    entries = client.entries()
-    pid = provider_model.provider_id(p)
-    if any(e.view["id"] == pid for e in entries):
-        raise HubError(409, "duplicate_provider", "同一个来源（含 base_url/上游模型/alias）已存在")
-    # §3.3 + §3.0c：主 alias ∪ haiku alias 任一被别的 enabled 条目占用 → 新建即停用。
-    # haiku 默认值人人相同，所以第二个起的 provider 必然创建即 disabled，这是预期行为。
-    disabled = provider_model.alias_occupied([e.view for e in entries],
-                                             [p["model_alias"], p["haiku_alias"]])
-    entry = provider_model.to_block_entry(p, disabled=disabled)
-    client.add_entry(p["kind"], entry)
-    # 响应由刚写下去的条目现算（省一次回读往返），但**必须走与列表同一个投影出口**
-    # （安审 2）：直接 from_block_entry(entry) 会绕过白名单与 userinfo 打码 ——
-    # `https://user:pass@api.example.com/` 过得了入参校验（那里取的是 hostname），
-    # 于是密码原样回显在 201 响应里。
-    return jsonify(cliproxy_client.to_view(p["kind"], entry)), 201
-
-
-@hub_bp.patch("/hub/api/provider/<pid>")
-@_api
-def provider_update(pid):
-    """§3.4：请求体是 §3.3 的子集，缺的字段取原值；改四元组 → **换 id**，响应里是新 id。
-
-    全段持锁（BUG-23）：``entries()`` 读到的 ``index`` 一旦被并发的写挪动，
-    后面的按下标替换就会打到**别人**那条上，把它整条覆盖掉（含明文 key）。
-    锁必须从读 entries 就开始，不能只护住写那一下。
-    """
-    client = cliproxy_client.from_env()
-    with hold_activate_lock():
-        return _update_locked(client, pid)
-
-
-def _update_locked(client, pid):
-    entries = client.entries()
-    e = client.find(pid, entries)
-    if e is None:
-        raise HubError(404, "not_found", "provider 不存在")
-    views = [x.view for x in entries]
-    # 省略 api_key = 保持原 key：从条目里取出明文只为原样写回，不进响应也不进日志
-    base = dict(e.view, api_key=provider_model.entry_api_key(e.kind, e.raw))
-    p = _validated(request.get_json(silent=True), base=base)
-    new_id = provider_model.provider_id(p)
-    if new_id != pid and any(x.view["id"] == new_id for x in entries):
-        raise HubError(409, "duplicate_provider", "改成的来源与已有条目重复")
-    was_active = _active_id(client.port, views) == pid       # 改之前判，改完再切（§3.4 末条）
-    # 注意：下面走 _activate_locked 而不是 _activate —— 锁已经在本函数外层拿着了，
-    # 再抢一次会撞上自己（threading.Lock 不可重入，非阻塞抢法下就是自己给自己回 409）。
-    entry = provider_model.to_block_entry(p, disabled=e.view["disabled"])
-    if p["kind"] == e.kind:
-        # 按下标写是整条替换：把原条目里我们不管的字段（weight / 用户手改的 disabled /
-        # excluded-models）合进来，否则这次 PATCH 等于顺手把它们删了。
-        entry = dict(e.raw, **entry)
-        client.replace_entry(e.kind, e.index, entry)
-    else:
-        # 换 kind = 换承载块，只能删了重建。**顺序必须是先加后删**（BUG-22）：
-        # 先删的话 add 一失败（cliproxy 重启、管理 API 抖动、块形状认不出）用户的条目
-        # 连同上游明文 key 就永久没了 —— 那份 key 只存在 cliproxy 的 config.yaml 里，
-        # 我们手上没有第二份可回滚，属不可恢复的数据丢失。
-        # 反过来 add 成功、delete 失败只会多出一条重复条目：用户看得见、自己删得掉。
-        # 两块不同名，所以 add 不会挪动旧块的下标，e.index 到这里仍然有效。
-        client.add_entry(p["kind"], entry)
-        client.delete_entry(e.kind, e.index)
-    view = cliproxy_client.to_view(p["kind"], entry)      # 同上：出站必过投影（安审 2）
-    if was_active:
-        _activate_locked(client, new_id)     # 不自动切的话 bot 会打到一个已经不存在的 alias
-        view["active"] = True
-    return jsonify(view)
-
-
-@hub_bp.delete("/hub/api/provider/<pid>")
-@_api
-def provider_delete(pid):
-    """§3.5：只动 cliproxy 一处，不碰 settings.json（当前生效的先切走再删）。
-
-    全段持锁（BUG-23）：删除是"读整块 → pop(index) → 整块 PUT"，
-    基于旧快照的那份 PUT 会把并发写入的条目一并抹掉。
-    """
-    client = cliproxy_client.from_env()
-    with hold_activate_lock():
-        return _delete_locked(client, pid)
-
-
-def _delete_locked(client, pid):
-    entries = client.entries()
-    e = client.find(pid, entries)
-    if e is None:
-        raise HubError(404, "not_found", "provider 不存在")
-    if _active_id(client.port, [x.view for x in entries]) == pid:
-        raise HubError(409, "delete_active", "它正在生效，先切换到别的来源再删")
-    client.delete_entry(e.kind, e.index)
-    return jsonify({"ok": True, "id": pid})
-
-
-def _both_aliases(view):
-    """§3.0c：主 alias + haiku alias。claude CLI 一次会话只请求这两个 model id，
-    少注册/少互斥一个，后台摘要请求就打到别的后端或直接 502。"""
-    out = []
-    for a in (view.get("model_alias"), view.get("haiku_alias")):
-        if a and a not in out:
-            out.append(a)
-    return out
-
-
-def _unprefixed(views, alias):
-    """注册了该 alias 且**当前不带 prefix** 的条目 —— 就是运行时会接裸模型名的那些。
-
-    读侧 `disabled` = `prefix 非空 or 用户手写 disabled: true` 的或（§3.0d）：
-    手改停用的条目同样不接请求，一起排除掉才不说谎。
-    """
-    return [p for p in views if not p["disabled"] and alias in _both_aliases(p)]
-
-
-def _sole(views, alias, target_id):
-    """该 alias 下不带 prefix 的恰好是 target 一条（§3.6 reconcile 的 I1/I2）。"""
-    live = _unprefixed(views, alias)
-    return len(live) == 1 and live[0]["id"] == target_id
-
-
 def _compensate(client, records):
-    """§3.6 / §4.6 的补偿，**三段共用一份**（抽查 10：原来第 2/3 段各有一个）。
+    """§3.6 / §4.6 的补偿，**只此一份**（抽查 10：原来第 2/3 段各有一个；第 2 段的
+    provider 切换已随 8765 下线，现在调它的是第 3 段的 OAuth 账户切换）。
 
     把 B 阶段改过的东西还原：``{"kind","index","prefix"}`` 的记录写回 prefix，
     ``{"account"}`` 的记录把被我们启用的 OAuth 账户再禁回去（§4.6 的 B2）。
-    两种形状按键区分 —— provider 那条路只会产出前一种，行为与合并前逐字节一致。
+    两种形状按键区分。
 
     **补偿本身失败 = 不一致态**（cliproxy 已改、settings 未改）→ 500 activate_partial，
     如实说，不假装成功也不假装回退。重试可收敛。
@@ -445,179 +150,11 @@ def _compensate(client, records):
                        "cliproxy 已改但 settings.json 未更新，请重试；仍失败请手动检查 cliproxy")
 
 
-def _activate(client, pid):
-    """§3.6 三段式：A 只读（无副作用）→ B 改 cliproxy（可补偿）→ C 改 settings（不可回退）。
-
-    顺序不能反：先动 cliproxy 的话，一旦 settings 手写坏了就会留下"旧 alias 已禁用、
-    settings 仍指向它" —— bot 每个请求 502，而页面显示"当前生效：旧 provider"，
-    用户完全看不出问题在哪。重排后最常见的两类失败都在动 cliproxy 之前返回。
-    幂等：同一目标重放收敛到同一结果，不因"已经是这个状态"报错。
-    **全段持锁**（含 C 段写 settings）：终态必是最后完成者的完整结果，
-    不会是两次切换各写一半拼出来的四不像。
-    """
-    with hold_activate_lock():                                # A0
-        return _activate_locked(client, pid)
-
-
-def _activate_locked(client, pid):
-    entry = client.find(pid)                                  # A1
-    if entry is None:
-        raise HubError(404, "not_found", "provider 不存在")
-    if entry.raw.get("disabled") is True:
-        # 抽查 15：用户在 config.yaml 里手写了 disabled: true。§3.0d 禁止门户写这个键
-        # （它只在 openai-compatibility 有，另两块会静默忽略），所以我们**改不动它** ——
-        # 照常往下走会 prefix 全清、settings 也写好，然后回 200 说切好了，
-        # 而 cliproxy 根本不路由这条，bot 每个请求 502。切不了就当场说切不了。
-        # ponytail: 借用 §7 已有的 409 delete_active（"目标当前状态挡住了这个操作，
-        # 先去改状态"是同一个形状），不新增契约码；detail 说清具体怎么改。
-        # §7 若补 entry_disabled 专码，改这一行即可。
-        raise HubError(409, "delete_active",
-                       "这条来源在 cliproxy 的 config.yaml 里被手写成 disabled: true，"
-                       "门户不改这个键（§3.0d）—— 请先把它改回 false 再切换")
-    view = entry.view
-    path, data = _settings_now()                              # A2
-    if not settings_io.dir_writable(path):                    # A3
-        raise HubError(500, "settings_write_failed", "settings.json 所在目录不可写")
-    client.healthz()                                          # A4
-    undo = []
-    try:                                                      # B：两个 alias 各跑一次互斥
-        for alias in _both_aliases(view):
-            undo.extend(client.set_alias_exclusive(alias, pid))
-    except HubError as e:
-        _compensate(client, undo + list(getattr(e, "undo", None) or []))
-        raise
-    try:                                                      # C：不可回退段
-        settings_io.write_json_atomic(
-            path, provider_model.apply_cliproxy_env(data, client.port, client.api_key,
-                                                    view["model_alias"]))
-    except HubError:
-        _compensate(client, undo)
-        raise
-    return jsonify({"ok": True, "id": pid, "alias": view["model_alias"]})
-
-
-@hub_bp.post("/hub/api/provider/<pid>/activate")
-@_api
-def provider_activate(pid):
-    return _activate(cliproxy_client.from_env(), pid)
-
-
-@hub_bp.post("/hub/api/provider/<pid>/test")
-@_api
-def provider_test(pid):
-    """§3.7：真发一次最小请求。上游报错是**业务结果**（HTTP 200 + ok:false + stage），
-    只有"我们这边坏了"（cliproxy 不可达 / id 不存在 / 没配）才用非 200。"""
-    client = cliproxy_client.from_env()
-    e = client.find(pid)
-    if e is None:
-        raise HubError(404, "not_found", "provider 不存在")
-    if e.view["disabled"]:
-        return jsonify({"ok": False, "stage": "disabled",
-                        "detail": "先切换到它再自测，或它的 alias 正被其他来源占用"})
-    r = client.probe_messages(e.view["model_alias"])
-    if r["ok"]:
-        return jsonify({"ok": True, "latency_ms": r["latency_ms"],
-                        "model_echo": r.get("model_echo"), "text_head": r.get("text_head")})
-    if r.get("timeout"):
-        return jsonify({"ok": False, "stage": "timeout"})
-    if ROUTING_HINT in "%s %s" % (r.get("error_type") or "", r.get("error_message") or ""):
-        return jsonify({"ok": False, "stage": "routing", "detail": "cliproxy 未注册该模型名"})
-    # 只回结构化的两个字段：上游 4xx 常把请求头（含 Authorization）原样回显，
-    # 原始响应体绝不端上桌（[R4D] I3-3，脱敏已在 cliproxy_client 里做过）。
-    return jsonify({"ok": False, "stage": "upstream", "upstream_status": r.get("status"),
-                    "error_type": r.get("error_type"), "error_message": r.get("error_message")})
-
-
-@hub_bp.post("/hub/api/claude-native/activate")
-@_api
-def claude_native_activate():
-    """§5：只做 §3.6 的 C 阶段，形态是四键全删。**不经过 cliproxy** ——
-    没有 A4 探活、没有 B 阶段、也就没有补偿与 activate_partial。
-    cliproxy 挂了/压根没配时，这是唯一还能用的逃生出口。
-    与 §3.6 共用同一把 activate 锁：它同样写 settings.json，跟切 provider 互斥（BUG-19）。"""
-    with hold_activate_lock():
-        path, data = _settings_now()
-        if not settings_io.dir_writable(path):
-            raise HubError(500, "settings_write_failed", "settings.json 所在目录不可写")
-        settings_io.write_json_atomic(path, provider_model.apply_native_env(data))
-    return jsonify({"ok": True, "active_kind": "claude_native"})
-
-
-def reconcile():
-    """启动自愈（[RA] F4，全方案唯一收住漂移的东西）。维护的是**两条**不变量：
-
-      I1 主 alias（settings 的 ANTHROPIC_MODEL）下恰有一个条目不带 prefix，且是 active 条目
-      I2 该条目的 haiku alias 同样恰有一个不带 prefix，**且必须是同一条**
-
-    只修 I1 会留一个永远自愈不了的态：两个 provider 主 alias 各自唯一、共用默认 haiku 名，
-    补偿失败后两条都不带 prefix —— 主模型走对后端，**后台摘要在两家之间轮询**，
-    用户只看到"摘要偶尔风格不对"（BUG-20）。
-
-    自愈只写 prefix（§3.0d 禁写 cliproxy 的 disabled 键），只动 cliproxy、**不写 settings**
-    —— 用哪个 alias 是用户的意图，以 settings 为准，我们只把运行时对齐到它。
-    cliproxy 不可达/没配/settings 坏了一律跳过：启动路径不许把门户拦死（§2 铁律）。
-
-    🔴 BUG-24：**只许由 ``moments/web.py`` 的 ``__main__`` 在 ``app.run()`` 前调一次**，
-    不许再挂 ``hub_bp.record_once``。挂在蓝图注册上时它跑在 ``import moments.web`` 期间，
-    而 ``moments/post.py`` 也 import 那个模块 —— 于是每个 bot 进程一启动就去改 cliproxy
-    的 prefix：非门户进程写门户的状态，多个 bot 同时起还会互相盖，
-    且 import 会被 cliproxy 的网络往返拖住好几秒。
-    """
-    def log(*fields):
-        # alias 来自 settings.json（用户数据），过一遍兜底脱敏再落日志
-        print("hub_reconcile " + " ".join(redact.scrub_text(f) for f in fields), file=sys.stderr)
-
-    try:
-        if not cliproxy_client.load_config()["configured"]:
-            return log("skipped")
-        client = cliproxy_client.from_env()
-        client.healthz()
-        _path, settings = _settings_now()
-        alias = (settings.get("env") or {}).get("ANTHROPIC_MODEL")
-        if not isinstance(alias, str) or not alias:
-            return log("skipped")
-        views = client.providers()
-        # 收敛目标 = §3.2 的 active 判定：只看主 alias，优先取还不带 prefix 的那条
-        cands = [p for p in views if p["model_alias"] == alias]
-        target = next((p for p in cands if not p["disabled"]), None) or (cands or [None])[0]
-        if target is None:                 # alias 在 cliproxy 里根本不存在 = active_unknown，
-            return log("alias=%s" % alias, "fixed=false")   # 列表端点提示"点一次切换即可修复"
-        haiku = target["haiku_alias"]
-        if _sole(views, alias, target["id"]) and (not haiku or _sole(views, haiku, target["id"])):
-            return                                          # I1 与 I2 都成立，健康
-        records = []
-        try:
-            records = client.set_alias_exclusive(alias, target["id"])
-            if haiku:
-                records += client.set_alias_exclusive(haiku, target["id"])
-        except HubError as e:
-            # BUG-25：中途失败原地不动会留下比自愈前**更坏**的态 —— 典型是主 alias 那轮
-            # 已经把别人停了、给当选那条清 prefix 的那一步没跑成 = 0 个条目接裸模型名，
-            # bot 每个请求 502。自愈是"尽力而为"，做不完就必须退回原样，下次启动再来。
-            # 补偿自己再失败会抛 activate_partial，由下面的 except 记进日志（不拦启动）。
-            _compensate(client, records + list(getattr(e, "undo", None) or []))
-            raise
-        # 真写了才算 fixed=true：目标条目是被用户手改的 disabled: true 停用的话这里写不动它
-        # （§3.0d 禁止写 cliproxy 的 disabled 键），如实报 false，别把没修好说成修好了。
-        log("alias=%s" % alias, "haiku=%s" % (haiku or "-"),
-            "fixed=%s" % ("true" if records else "false"))
-    except HubError as e:
-        log("skipped reason=%s" % e.error)
-    except Exception as e:                # 启动路径绝不因为自愈失败而起不来
-        log("skipped reason=%s" % type(e).__name__)
-
-
-# BUG-24：这里原来挂着 `hub_bp.record_once(lambda _state: _reconcile())`。
-# 已挪去 moments/web.py 的 __main__ —— 蓝图注册发生在 import 期，而 bot 侧的
-# moments/post.py 也 import moments.web，等于每个 bot 进程起来都替门户改一遍 cliproxy。
-# 要在别处启动门户（wsgi、别的入口）的话，记得在开始服务前显式调一次 reconcile()。
-
-
 # ======================================================================
 # 第 3 段 · OAuth 订阅账户（M5 填）
 #
 # 契约：INTERFACE §4.1-§4.7。provider 枚举只有 codex / antigravity
-# （anthropic 被显式移除，Claude 订阅走第 2 段的 claude-native）。
+# （anthropic 被显式移除；原来切回 Claude 订阅的 claude-native 端点已随 8765 下线）。
 # 回调端口取本模块顶部的 OAUTH_CALLBACK_PORTS，别再写一张表。
 # §4.1 恒 200：读不出来时 accounts=[] + warnings 非空，页面才打得开。
 # ======================================================================
@@ -1286,7 +823,7 @@ def params_restore(bid):
 # 把 provider activate 顶成了 404，那是这条规矩的来历。
 # ======================================================================
 
-from moments import hub_addbot, life_settings       # noqa: E402  本段自己的依赖
+from moments import hub_addbot                      # noqa: E402  本段自己的依赖
 
 
 @hub_bp.record_once
@@ -1294,10 +831,8 @@ def _ab_check_base(state):
     """§7 R2-1 修订：`HUB_TELEGRAM_API_BASE` 形状非法 → 注册期**记下**错误，
     _ab 的 API 端点一律 503，一个字节的 token 都不外送（R2-1 的安全语义保住）。
 
-    不在这里直接 raise：register_blueprint 在 `import moments.web` 顶层执行，
-    炸 import 会把 bot 进程一并打死（moments/post.py 同链）——一期为同类问题
-    专门把启动闸从 sys.exit 降成 503（见 hub_auth.py），BUG-24 也明令
-    record_once 不得带副作用。配错 env 是门户的错，不该连累 bot。
+    不在这里直接 raise：配错 env 是门户的错，接口回 503 就够了，不该把整个进程打死。
+    17990 不挂这个蓝图，它在建应用时用 ``adapter_service._addbot_base_error`` 照同一判定记一次。
     """
     try:
         hub_addbot.api_base()
@@ -1363,7 +898,7 @@ def bots_create():
 
 # 把仓库根放进搜索路径。这几行原来是给本段那条 `from scripts import …` 兜底的，路由下线后
 # 先留着：后面第 9 段还在模块顶层 `import config_loader`、`import gateway_client`，它们同样
-# 在仓库根下、同样在 `import moments.web` 时执行，某些启动方式下找不到会把整个进程打死。
+# 在仓库根下、同样在 import 本模块时执行，某些启动方式下找不到会把整个进程打死。
 _SK_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # noqa: E402
 if _SK_REPO_ROOT not in sys.path:                                             # noqa: E402
     sys.path.insert(0, _SK_REPO_ROOT)
@@ -1467,21 +1002,6 @@ def bots_edit_save(bot_id):
     with hub_addbot.hold_addbot_lock():
         body, code = hub_addbot.edit_save(bot_id, request.get_json(silent=True))
     return jsonify(body), code
-
-
-@hub_bp.post("/hub/api/bots/<bot_id>/life/refresh_summary")
-@_api
-def bots_life_refresh_summary(bot_id):
-    """按当前人设重算生活设定里的 persona_summary（life-refresh-summary 接口）。
-
-    只有显式点按钮才走到这里，不在改人设时自动触发 —— 用户可能手工调过摘要。
-    失败时的 ``reason`` 是接口约定里的 ``no_persona`` / ``no_life_config`` / ``io_error``。
-    """
-    try:
-        body = hub_addbot.refresh_life_summary(bot_id)
-    except life_settings.LifeError as e:
-        return jsonify({"ok": False, "reason": e.code, "message": e.message}), e.status
-    return jsonify(body)
 
 
 # ======================================================================
@@ -1842,7 +1362,7 @@ def _dm_provider_or_400(name):
 def _dm_check_base_url(raw):
     """地址的内网判定，复用老路径那把尺子（``provider_model._check_base_url``），不另写一套。
 
-    老路径（``POST /hub/api/provider``）靠它拦内网、回环、链路本地、保留网段，
+    老路径（原来的 ``POST /hub/api/provider``，已随 8765 下线）靠它拦内网、回环、链路本地、保留网段，
     逃生门是 ``HUB_ALLOW_PRIVATE_BASE_URL=1``。新页面这条路径原来把地址原样转发给网关，
     而网关的 ``checkBaseURL`` 只要求 https（http 只放行本机），两把尺子宽严不一，
     等于让持密钥的网关去打内网（能打 127.0.0.1 的任意端口、169.254.169.254 之类）。

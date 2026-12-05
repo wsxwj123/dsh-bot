@@ -1,4 +1,4 @@
-// install-shared 的 --only / --web-port / --call-port（搬自上游 1e48e78 的那一项）：
+// install-shared 的 --only / --call-port（搬自上游 1e48e78 的那一项；朋友圈网页 moments-web 已随 8765 下线）：
 // 只装列出的服务、认不出的名字报错、换端口翻成对应服务的环境变量。纯函数，不碰 launchctl。
 import { expect, test } from 'bun:test'
 import { pickShared, plist, pythonAgent, SHARED, sharedPortEnv } from '../../src/autostart'
@@ -17,17 +17,19 @@ test('pickShared：认不出的名字单独报出来（给上层报错用）', (
   expect(r.unknown).toEqual(['nope'])
 })
 
-test('sharedPortEnv：朋友圈网页、电话换端口；没给就是空', () => {
-  expect(sharedPortEnv('8800', '8801')).toEqual({ 'moments-web': { MOMENTS_WEB_PORT: '8800' }, voicecall: { VOICECALL_PORT: '8801' } })
-  expect(sharedPortEnv()).toEqual({ 'moments-web': {}, voicecall: {} })
-  expect(sharedPortEnv('8800')).toEqual({ 'moments-web': { MOMENTS_WEB_PORT: '8800' }, voicecall: {} })
+test('sharedPortEnv：电话换端口；没给就是空；不再有朋友圈网页那一项', () => {
+  expect(sharedPortEnv('8801')).toEqual({ voicecall: { VOICECALL_PORT: '8801' } })
+  expect(sharedPortEnv()).toEqual({ voicecall: {} })
 })
 
-test('端口环境变量真的进了 plist：--call-port 换电话端口、--web-port 换朋友圈网页端口', () => {
-  const ports = sharedPortEnv('8800', '8801')
+test('SHARED 里没有 moments-web：--only moments-web 认不出', () => {
+  expect(SHARED.map(j => j.name)).not.toContain('moments-web')
+  expect(pickShared(['moments-web']).unknown).toEqual(['moments-web'])
+})
+
+test('端口环境变量真的进了 plist：--call-port 换电话端口', () => {
+  const ports = sharedPortEnv('8801')
   const env = { PATH: '/usr/bin', HOME: '/Users/u' }
   const call = plist(pythonAgent({ name: 'voicecall', python: 'p', repo: '/r', script: ['voicecall/server.py'], root: '/h', env, extraEnv: ports.voicecall }))
   expect(call).toContain('<key>VOICECALL_PORT</key><string>8801</string>')
-  const web = plist(pythonAgent({ name: 'moments-web', python: 'p', repo: '/r', script: ['moments/web.py'], root: '/h', env, extraEnv: ports['moments-web'] }))
-  expect(web).toContain('<key>MOMENTS_WEB_PORT</key><string>8800</string>')
 })

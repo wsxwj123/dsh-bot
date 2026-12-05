@@ -201,7 +201,7 @@ def _classify(status, body):
             "bot_id": tg_id if isinstance(tg_id, int) and not isinstance(tg_id, bool) else None}
 
 
-# 原样搬自 moments/hub_auth.py（8765 鉴权门随旧服务下线，17990 只用这一个判定）。
+# 原样搬自 8765 的鉴权门（已随旧服务下线），17990 只用这一个判定。
 def is_loopback(host: str) -> bool:
     """回环判定：ip_address().is_loopback，localhost 显式加入。
     **解析失败一律按非回环处理（fail-closed）** —— 主机名拼错不能变成"默认放行"。"""

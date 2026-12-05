@@ -41,13 +41,17 @@ RETIRED_MODULES = [
 ]
 
 
-#: 方案 D1：全仓任何 .py 都不许 import 的模块（已删掉的才列；批 2 起）
+#: 方案 D1：全仓任何 .py 都不许 import 的模块（已删掉的才列；批 2、批 3b 补）
 REPO_BANNED_IMPORTS = [
     "moments.image", "scripts.hub_bootstrap", "scripts.setup_keys",
     "scripts.install_compact_hook", "scripts.compact_group_context", "scripts.patch_self_initiate",
+    # 批 3b：8765 服务本体与旧 provider 链
+    "moments.web", "moments.styles_routes", "moments.provider_routes", "moments.hub_auth",
+    "provider_proxy", "bot_stop", "retry_backoff",
+    "scripts.proxy_upstream", "scripts.restart_bot_worker",
 ]
 
-#: 方案 D2：已删路径（相对仓库根），逐项不许再被 git 跟踪（批 2 起）
+#: 方案 D2：已删路径（相对仓库根），逐项不许再被 git 跟踪（批 2、批 3b 补）
 REMOVED_PATHS = [
     "dispatcher", "windows", "plist-templates",
     "install.sh", "restart-bots.example.sh", "stop-bots.example.sh",
@@ -56,6 +60,13 @@ REMOVED_PATHS = [
     "scripts/selfcheck-test-mode.sh", "scripts/install_compact_hook.py",
     "scripts/compact_group_context.py", "scripts/patch_self_initiate.py",
     "moments/image.py", "channels/chenlulu/.claude/settings.json",
+    # 批 3b：8765 服务本体、它独有的页面与路由、旧 provider 链、cliproxy 版本钉
+    "moments/web.py", "moments/styles_routes.py", "moments/provider_routes.py", "moments/hub_auth.py",
+    "moments/templates/feed.html", "moments/templates/hub.html", "moments/templates/hub_provider.html",
+    "moments/templates/login.html", "moments/templates/provider.html", "moments/templates/styles.html",
+    "provider_proxy.py", "bot_stop.py", "retry_backoff.py",
+    "scripts/restart_bot_worker.py", "scripts/proxy_upstream.py",
+    "configs/cliproxy.version", "configs/cliproxy.sha256",
 ]
 
 

@@ -2,8 +2,8 @@
 //   bun gateway/scripts/autostart.ts install <配置文件>              这个 bot 的网关开机自启
 //   bun gateway/scripts/autostart.ts install-director --chat <群 id>  导演开机自启
 //   bun gateway/scripts/autostart.ts install-jobs <配置文件>         这个 bot 的主动消息（每 10 分钟看一次要不要开口）
-//   bun gateway/scripts/autostart.ts install-shared [--botlife-db <朋友圈库>] [--only jiwen,memory-compactor] [--web-port N] [--call-port N]
-//                                                                    全部 bot 切完以后：情绪、记忆整理、朋友圈网页、电话
+//   bun gateway/scripts/autostart.ts install-shared [--botlife-db <朋友圈库>] [--only jiwen,memory-compactor] [--call-port N]
+//                                                                    全部 bot 切完以后：情绪、记忆整理、电话
 //                                                                    （切换期间可以先 --only jiwen,memory-compactor：只管新系统的 bot）
 //   bun gateway/scripts/autostart.ts install-logs                     日志看板：开机后给每个 bot 保证一个 tg-<bot>-dsh 的 tmux 会话（每 5 分钟检查一次）
 //   bun gateway/scripts/autostart.ts uninstall <bot 名 | director>   停掉并取消开机自启
@@ -114,8 +114,8 @@ function main(): number {
     const only = opt('only')?.split(',').map(x => x.trim()).filter(Boolean)
     const { items, unknown } = pickShared(only)
     if (unknown.length) { console.log(`不认识：${unknown.join('、')}。能装的有：${SHARED.map(j => j.name).join('、')}`); return 2 }
-    // --web-port、--call-port：和旧系统的朋友圈网页（8765）、电话（8766）同时跑时换个端口
-    const ports = sharedPortEnv(opt('web-port'), opt('call-port'))
+    // --call-port：和旧系统的电话（8766）同时跑时换个端口
+    const ports = sharedPortEnv(opt('call-port'))
     let bad = 0
     for (const j of items) {
       const extraEnv = { ...(db ? { BOTLIFE_STATE_DB: resolve(db.replace(/^~/, HOME)) } : {}), ...ports[j.name] }
@@ -136,7 +136,7 @@ function main(): number {
   }
   if (cmd === 'uninstall') {
     const name = rest[0]
-    if (!name) { console.log('用法：autostart.ts uninstall <bot 名 | director | self-initiate.<bot 名> | jiwen | moments-web …>'); return 2 }
+    if (!name) { console.log('用法：autostart.ts uninstall <bot 名 | director | self-initiate.<bot 名> | jiwen …>'); return 2 }
     return uninstallLabel(`com.dsh-bot.${name}`)
   }
   if (cmd === 'uninstall-logs') return uninstallLabel('com.dsh-bot.tmux-logs')
@@ -158,7 +158,7 @@ function main(): number {
     if (bad) console.log(`\n${bad} 项有问题，见上面标 ⚠️ 的行。`)
     return bad ? 1 : 0
   }
-  console.log('用法：bun gateway/scripts/autostart.ts install <配置文件> | install-director --chat <群 id> | install-jobs <配置文件> | install-logs | install-shared [--botlife-db <路径>] [--only 名字,名字] [--web-port N] [--call-port N] | uninstall <名字> | uninstall-logs | status')
+  console.log('用法：bun gateway/scripts/autostart.ts install <配置文件> | install-director --chat <群 id> | install-jobs <配置文件> | install-logs | install-shared [--botlife-db <路径>] [--only 名字,名字] [--call-port N] | uninstall <名字> | uninstall-logs | status')
   return 2
 }
 

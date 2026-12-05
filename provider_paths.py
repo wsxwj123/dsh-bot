@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """旧系统（claudebotlife）provider 子系统的路径基准（唯一事实源）。
 
-provider_config 与 provider_proxy 有单向依赖约定（provider_proxy 永不 import
-provider_config），而 provider_proxy 的安全闸要拿「真实默认位置」与「实际解析出的
-位置」比对（gate_branch 的 GATE_MANIFEST / GATE_RUN_DIR 两支），两处必须同源，
-否则闸形同虚设。故集中在本模块。
+原来 provider_config 与旧仓的 provider 代理（本仓那份已删除）都要用这些路径，且代理不许
+import provider_config，代理的安全闸还要拿「真实默认位置」与「实际解析出的位置」比对，
+两处必须同源，故集中在本模块。现在本仓里读它的是 provider_config 与 legacy_config_loader
+（aux_llm 读路径）。
 
 搬进本仓后默认值指向旧仓那份：面板读写的是旧仓 ``configs/providers.json`` 与旧
 bot 的 ``<bot_dir>/.claude/settings.json``，8770 那套 provider-proxy 才读得到。

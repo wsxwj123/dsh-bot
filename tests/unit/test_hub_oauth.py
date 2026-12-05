@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """§4 OAuth 账户生命周期的段级单测（M5 · hub_routes 第 3 段）。
 
-不起 moments.web（那会拖进 db / config_loader / 鉴权门，是 M0 与验收的地盘），
+不起 17990（``moments.adapter_service``，那是 test_console_pages.py 与验收的地盘），
 只把蓝图挂到裸 Flask app；cliproxy 一律用验收目录里按 §10 冻结的桩（**只读复用**）。
 绝不联网、绝不打真实 8317、绝不碰真实 ~/.claude/settings.json
 （conftest 的 autouse 已把 CLAUDE_SETTINGS_PATH 钉在 tmp_path）。

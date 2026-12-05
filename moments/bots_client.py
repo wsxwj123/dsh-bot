@@ -4,8 +4,8 @@
 门户与 bot dispatcher 之间**唯一**的出口：bot 名单、并发探活、重启命令构造与执行。
 与 ``cliproxy_client`` 对称 —— 路由层不自己发请求、不自己拼平台分支。
 
-**依赖方向只许 web.py → 本模块**（[RA] M1）：端口出口落在这里，
-web.py 反向 import 它；反过来会因为 web.py 要 register_blueprint 而循环 import。
+**依赖方向只许 路由层 → 本模块**（[RA] M1）：端口出口落在这里，
+``hub_routes`` / ``adapter_service`` import 它；本模块不反向 import 路由层，免得循环 import。
 端口表本身已收敛到仓库根的 ``bots_registry``（扫 ``configs/*.yml``），本模块只做包装。
 
 两个测试注入接缝（§6.0，生产零行为变化，README 不写）：

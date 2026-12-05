@@ -594,7 +594,7 @@ def _gen_image_novelai(bot_id: str, bot_cfg: dict, moment_id: int,
 
 
 # ── 投递：网关 bot 走网关，其余写 inbox 后 POST /ensure_worker ─────────────────────
-# 以下函数原样搬自 moments/web.py（8765 旧服务下线前的唯一活引用），日志前缀保持原文。
+# 以下函数原样搬自 8765 旧服务（已下线）的投递代码，原来是本模块对它的唯一活引用；日志前缀改为本模块名。
 from moments import config_sources  # noqa: E402
 # bot 端口：唯一事实源 = bots_registry（扫 configs/*.yml），加 bot 零代码改动。
 # 直接用 bots_client.bot_port 而不再自建派生表：那张表是导入期快照，
@@ -647,7 +647,7 @@ def _ensure_worker_alive(bot_id: str, chat_id: str, bot_dir: str, cfg: dict = No
     bot 会查到新栈那个没人听的端口（真机实测 bot2 旧栈 17802 在听、新栈 17952 拒连），
     通知写进了正确的 inbox，拉起那一跳却静默失败。"""
     if not config_sources.is_running(bot_id):
-        sys.stderr.write(f"[moments.web] {bot_id} stopped, skip\n")
+        sys.stderr.write(f"[moments.post] {bot_id} stopped, skip\n")
         return None
     port = _bot_port(bot_id, cfg)
     if not port:
@@ -672,7 +672,7 @@ def _deliver_dsh(bot_dir: str, chat_id: str, text: str, source: str, key: str) -
     try:
         return gateway_client.inject(bot_dir, chat_id, gateway_client.for_dsh(text), source, key)
     except Exception as e:  # noqa: BLE001
-        sys.stderr.write(f"[moments.web] 投给网关失败：{type(e).__name__}\n")
+        sys.stderr.write(f"[moments.post] 投给网关失败：{type(e).__name__}\n")
         return True  # 新系统的 bot 不再写 inbox（没有人读）
 
 

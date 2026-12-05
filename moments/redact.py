@@ -10,12 +10,12 @@
 作用域裁决（§0.2b）：老路由（``/``、``/styles``、``/api/*``、``/image/*``）
 的响应体逐字节不变，绝不挂全局 after_request。
 
-本模块被 styles_routes / cliproxy_client / hub_routes 共用（[RA] M1：
+本模块被 cliproxy_client / hub_routes / adapter_service 共用（[RA] M1：
 脱敏是核心能力，不该藏在「生图设置」这个平级功能模块里）。
 """
 import re
 
-# 兜底正则：老的三条（pst- / Bearer / Authorization，原 styles_routes._SECRET_RE）
+# 兜底正则：老的三条（pst- / Bearer / Authorization，最早出自已下线的生图设置页）
 # 加上 §0.2 第二层点名的其余几条。只会比原来抹得多，不会抹得少。
 SECRET_RE = re.compile(
     r"sk-ant-[\w-]+"

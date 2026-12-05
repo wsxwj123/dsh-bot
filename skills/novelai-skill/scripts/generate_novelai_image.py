@@ -143,7 +143,7 @@ def build_browser_headers(token: str) -> dict[str, str]:
     }
 
 
-# style params 白名单（读取端第二道防线）。写入端在 moments/styles_routes.py 已经拦过一次，
+# style params 白名单（读取端的防线）。原来写入端的网页（已下线）也拦过一次，
 # 但 styles.json 还会被手工编辑、被旧版本写过（存量的 cfg_scale: 0 就是这么来的），非法值直接
 # 进 payload 只换来 NovelAI 的英文 400，与 style 页面毫无关联线索。所以这里未知键/类型错/越界
 # 一律丢弃、退回全局默认，只留一行 stderr 当排查线索——生图本身照常，不中断。
@@ -207,7 +207,7 @@ def apply_active_style(config: dict[str, Any], agent_name: str | None = None) ->
       novelai_parameters），非法值丢弃并退回全局默认，见 apply_style_params
     - active 找不到对应 style 时，原样返回 config，不报错
     """
-    # styles.json 的位置可用 NOVELAI_SKILL_ROOT 覆盖（与 moments/styles_routes.py 同一个接缝）：
+    # styles.json 的位置可用 NOVELAI_SKILL_ROOT 覆盖（网关拉起本脚本时也设这个接缝）：
     # 验收测试要在临时副本上改绑定，共用生产文件跑一次就会把真实 bot 画风绑定改乱。
     # .env.local 仍固定读真实 skill 根目录——令牌不该跟着测试副本走。
     styles_root = Path(os.environ.get("NOVELAI_SKILL_ROOT") or skill_root())

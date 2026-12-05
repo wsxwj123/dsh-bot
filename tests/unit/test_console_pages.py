@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """页面服务（17990 上的管理台三页）的白盒自测：导航开关、名单比对、日志里不出令牌与密钥。
 
-8765 那一边用「同一个蓝图挂在裸应用上」代替，不起 moments.web（理由同 test_hub_routes_shell.py）。
-与 8765 整站逐字比对、鉴权先于一切这些由 tests/acceptance/bot_ops/test_console_pages_hub.py 守着。
+用例名与注释里的「8765」指的是对照组：同一个 hub_routes 蓝图挂在裸应用上（``old_app``）。
+8765 服务本体（``moments/web.py``）已下线，蓝图与模板还在，对照的是 17990 照原样调用的那些处理函数。
+四页与名单内接口的逐字快照、鉴权先于一切这些由 tests/acceptance/bot_ops/ 守着。
 """
 import logging
 import re
@@ -40,7 +41,7 @@ def client(tmp_path, monkeypatch):
 
 @pytest.fixture
 def old_app():
-    """8765 上这几页的路由与渲染：同一个蓝图，挂在没有鉴权门的裸应用上（即「已登录」）。"""
+    """对照组：同一个蓝图挂在没有鉴权的裸应用上（原来 8765 上这几页的路由与渲染就是它）。"""
     app = Flask(__name__, template_folder=str(TEMPLATES))
     app.register_blueprint(hub_routes.hub_bp)
     return app

@@ -24,7 +24,7 @@ test('网关和导演的 LaunchAgent：命令、工作目录、环境变量（�
   expect(plist({ ...d, args: ['a&b<c>'] })).toContain('a&amp;b&lt;c&gt;')
 })
 
-test('定时任务：每个 bot 的主动消息每 10 分钟；共用任务按日历；朋友圈网页常驻。都带上新系统的配置目录', () => {
+test('定时任务：每个 bot 的主动消息每 10 分钟；共用任务按日历；电话常驻。都带上新系统的配置目录', () => {
   const { pythonAgent, SHARED } = require('../../src/autostart') as typeof import('../../src/autostart')
   const env = { PATH: '/usr/bin', HOME: '/Users/u' }
   const si = pythonAgent({ name: 'self-initiate.bot5', python: '/usr/bin/python3', repo: '/r', script: ['scripts/self_initiate.py', 'bot5', '42'], root: '/Users/u/.dsh-bot', env, interval: 600 })
@@ -38,8 +38,8 @@ test('定时任务：每个 bot 的主动消息每 10 分钟；共用任务按�
   expect(c).toContain('<key>StartCalendarInterval</key>')
   expect(c).toContain('<key>Weekday</key><integer>0</integer>')
   expect(c).toContain('<key>BOTLIFE_STATE_DB</key><string>/old/state.db</string>')
-  const web = SHARED.find(j => j.name === 'moments-web')!
-  expect(plist(pythonAgent({ name: web.name, python: 'p', repo: '/r', script: web.script, root: '/h', env }))).toContain('<key>KeepAlive</key><true/>')
+  const call = SHARED.find(j => j.name === 'voicecall')!
+  expect(plist(pythonAgent({ name: call.name, python: 'p', repo: '/r', script: call.script, root: '/h', env }))).toContain('<key>KeepAlive</key><true/>')
 })
 
 test('tmux 日志看板（install-logs）：开机就建立、之后每 5 分钟一次；bun/tmux 的绝对路径写进环境', () => {

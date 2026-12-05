@@ -3,16 +3,16 @@
 
 - `config_sources.channel_dir(cfg)` 是管理台里取 `bot_channel_path` 的唯一入口：把开头的
   `~` 展开成家目录，本来就是绝对路径的原样返回，没写就返回空串。只展开，不做别的规整。
-- 三处拿它拼路径、建目录的地方（评论回复的通知、用户发圈的通知、发圈后的配图通知）不再
-  在工作目录下建出一棵名字叫 `~` 的目录；没写频道目录时一个目录都不建。
+- 拿它拼路径、建目录的发圈后配图通知（``moments.post``）不再在工作目录下建出一棵名字叫 `~`
+  的目录；没写频道目录时一个目录都不建。原来另外两处（评论回复的通知、用户发圈的通知）
+  在 8765 的 ``moments/web.py`` 里，已随 8765 下线。
 - 新建 bot 写进配置的 `bot_channel_path` 恒为绝对路径，不再收成 `~/…`。
 
-验收那边没覆盖「评论回复的通知」与「配图通知」这两条路径，这里直接调函数补上。
+验收那边没覆盖「配图通知」这条路径，这里直接调函数补上。
 全部落盘只在 tmp_path 下：HOME、两个配置根、朋友圈库、工作目录都钉在 tmp；出站连接拦死。
 bot 名全是假名。
 """
 import importlib
-import json
 import os
 import socket
 import types
@@ -66,7 +66,7 @@ def test_每次调用现读HOME_不缓存(tmp_path, monkeypatch):
     assert config_sources.channel_dir({"bot_channel_path": "~/c"}) == str(b / "c")
 
 
-# ============================================================ 三处通知：落在家目录底下
+# ============================================================ 配图通知：落在家目录底下
 
 class _Recorder:
     """`_urlopen` 的替身：只记地址，不回网络。"""
@@ -102,10 +102,8 @@ def panel(tmp_path, monkeypatch):
     importlib.reload(db)
     assert Path(db.DB_PATH).resolve() == (tmp_path / "state.db").resolve(), "朋友圈库没落到 tmp，停手"
     db.init()
-    import moments.web as web
     from moments import post as post_mod
-    monkeypatch.setattr(web, "_urlopen", _Recorder())
-    # 配图通知的拉起出口在 post.py 自己那份 _urlopen，同样换成替身（不靠 socket 拦截兜底）
+    # 配图通知的拉起出口在 post.py 自己那份 _urlopen，换成替身（不靠 socket 拦截兜底）
     post_rec = _Recorder()
     monkeypatch.setattr(post_mod, "_urlopen", post_rec)
     monkeypatch.chdir(cwd)
@@ -118,39 +116,11 @@ def panel(tmp_path, monkeypatch):
         return {"_bot_id": name, "id": name, "bot_channel_path": channel, "chat_id": CHAT,
                 "dispatcher_port": 17961}
 
-    return types.SimpleNamespace(home=home, cwd=cwd, web=web, bot=bot, tmp=tmp_path,
-                                 post_rec=post_rec)
+    return types.SimpleNamespace(home=home, cwd=cwd, bot=bot, tmp=tmp_path, post_rec=post_rec)
 
 
 def _inbox(channel, pattern):
     return sorted((Path(channel) / "chats" / CHAT / "inbox").glob(pattern))
-
-
-MOMENT = {"id": 1, "text": "下雨了", "visibility": "public"}
-
-
-def test_评论回复的通知_波浪号写法_落在家目录底下且工作目录干净(panel):
-    cfg = panel.bot("tildebot", "~/chan/x")
-    out = panel.web._trigger_bot_moment_reply(cfg, MOMENT, "你好", 5, "我")
-    files = _inbox(panel.home / "chan" / "x", "moment-reply-*.json")
-    assert len(files) == 1 and str(out) == str(files[0]), (out, files)
-    assert "你好" in json.loads(files[0].read_text(encoding="utf-8"))["text"]
-    assert list(panel.cwd.iterdir()) == [], "工作目录下多出了东西（多半是那棵叫 ~ 的目录）"
-
-
-def test_评论回复的通知_绝对路径_位置与以前相同(panel):
-    channel = panel.tmp / "run" / "abs-channel"
-    cfg = panel.bot("absbot", str(channel))
-    out = panel.web._trigger_bot_moment_reply(cfg, MOMENT, "你好", 5, "我")
-    assert [str(p) for p in _inbox(channel, "moment-reply-*.json")] == [str(out)]
-    assert list(panel.cwd.iterdir()) == []
-
-
-def test_用户发圈的通知_波浪号写法_落在家目录底下且工作目录干净(panel):
-    cfg = panel.bot("tildebot", "~/chan/x")
-    panel.web._trigger_bot_see_user_moment(cfg, 3, "今天下雨", None, "public")
-    assert len(_inbox(panel.home / "chan" / "x", "user-moment-*.json")) == 1
-    assert list(panel.cwd.iterdir()) == []
 
 
 def test_发圈后的配图通知_波浪号写法_落在家目录底下且工作目录干净(panel):
@@ -164,7 +134,7 @@ def test_发圈后的配图通知_波浪号写法_落在家目录底下且工作
 
 
 @pytest.mark.parametrize("missing", [None, "", "   "], ids=["no-key", "empty", "blank"])
-def test_没写频道目录_三处都不建目录也不写文件(panel, missing):
+def test_没写频道目录_配图通知不建目录也不写文件(panel, missing):
     """拿空串去拼路径等于往工作目录里写：宁可这一条投不出去。"""
     from moments import post
     cfg = panel.bot("nodirbot", "/unused")
@@ -172,10 +142,6 @@ def test_没写频道目录_三处都不建目录也不写文件(panel, missing)
         del cfg["bot_channel_path"]
     else:
         cfg["bot_channel_path"] = missing
-    with pytest.raises(KeyError):
-        panel.web._trigger_bot_moment_reply(cfg, MOMENT, "你好", 5, "我")
-    with pytest.raises(KeyError):
-        panel.web._trigger_bot_see_user_moment(cfg, 3, "今天下雨", None, "public")
     with pytest.raises(KeyError):
         post._write_moment_image("nodirbot", cfg, 9, "配图的正文", "public")
     assert list(panel.cwd.iterdir()) == [], "没写频道目录，却在工作目录下建了东西"

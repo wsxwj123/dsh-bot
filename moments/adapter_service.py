@@ -23,8 +23,8 @@ v1.0 的补充（列表四个键、迁出标记、新建新字段、归档 shell
 只有「读 bot 配置」不走管理台那条共用读法，见 ``_own_bots``。
 
 同一个进程里还挂着管理台的四页与它们的接口（``INTERFACE-页面服务.md``，见「管理台四页」一节）：
-处理函数就是 8765 上那几个（``hub_routes``），这里只换鉴权（同一个令牌）、按原样路径对名单、
-渲染时把导航条换成一行占位注释，别的照 8765 收尾。
+处理函数就是 ``hub_routes`` 里那几个（原来挂在 8765 上，8765 已下线），这里只换鉴权（同一个令牌）、
+按原样路径对名单、渲染时把导航条换成一行占位注释，别的照原来 8765 的收尾方式。
 
 几条贯穿全模块的规矩：
 
@@ -3521,15 +3521,15 @@ _DISCOVERED_ROUTES = {"GET": _groups_discovered}
 
 # ---------------------------------------------------------------- 管理台四页（页面服务）
 #
-# INTERFACE-页面服务.md。处理函数一个不重写：调的就是 8765 上注册的那几个函数对象（hub_routes）。
+# INTERFACE-页面服务.md。处理函数一个不重写：调的就是 hub_routes 里的那几个函数对象（原来注册在 8765 上，8765 已下线）。
 # 它们在 8765 上还依赖几样应用级的东西，这里照搬：JSON 键不重排、重启任务表、getMe 地址的形状检查
-# （见 create_app）；/hub/api/ 的请求体上限、框架层出错回的 JSON、出站脱敏（见下面，原样出自 web.py）。
+# （见 create_app）；/hub/api/ 的请求体上限、框架层出错回的 JSON、出站脱敏（见下面，原样出自已下线的 8765 服务）。
 # 只有鉴权（上面的令牌，先于一切）、按原样路径对名单、导航条换成占位注释这三样与 8765 不同。
 
 HUB_API_PREFIX = "/hub/api/"
-#: 8765 对 /hub/api/ 请求体的上限（web.py 的 HUB_MAX_BODY）。适配接口自己的上限 MAX_BODY 不管这里。
+#: 原 8765 对 /hub/api/ 请求体的上限（它的 HUB_MAX_BODY）。适配接口自己的上限 MAX_BODY 不管这里。
 HUB_MAX_BODY = 1024 * 1024
-#: 8765 在 /hub/api/ 下对这几种出错回 ``{"error": 码名}``（web.py 的 _HUB_ERROR_CODES），别的照框架默认。
+#: 原 8765 在 /hub/api/ 下对这几种出错回 ``{"error": 码名}``（它的 _HUB_ERROR_CODES），别的照框架默认。
 HUB_ERROR_CODES = {404: "not_found", 405: "method_not_allowed", 413: "payload_too_large", 500: "internal"}
 
 #: 名单（INTERFACE-页面服务 §2，只有这些，方法也只有这些）：``(路径, {方法: 8765 上的处理函数})``。
@@ -3620,7 +3620,7 @@ def _hub_match(path, method):
 
 
 def _hub_failure(api, err):
-    """8765 框架层对同一种出错的回应（web.py 的 _hub_error_handler）。"""
+    """原 8765 框架层对同一种出错的回应（它的 _hub_error_handler）。"""
     if api and err.code in HUB_ERROR_CODES:
         resp = jsonify({"error": HUB_ERROR_CODES[err.code]})
         resp.status_code = err.code
@@ -3629,7 +3629,7 @@ def _hub_failure(api, err):
 
 
 def _hub_scrub(resp):
-    """8765 出站的第二层脱敏（web.py 的 _hub_api_scrub），同一个函数、同一个判据。"""
+    """原 8765 出站的第二层脱敏（它的 _hub_api_scrub），同一个函数、同一个判据。"""
     if resp.direct_passthrough or not resp.is_json:
         return resp
     body = resp.get_json(silent=True)
@@ -3688,7 +3688,7 @@ def create_app():
     # 「正好 MAX_BODY」与「超了」。
     app.config["MAX_CONTENT_LENGTH"] = MAX_BODY + 1
     # 管理台四页的处理函数在 8765 上依赖的应用级设置（适配接口自己的响应不经 jsonify，不受影响）：
-    app.json.sort_keys = False              # 同 web.py：JSON 的键照处理函数给的顺序，不重排
+    app.json.sort_keys = False              # 同原 8765：JSON 的键照处理函数给的顺序，不重排
     app.extensions["hub_restart_jobs"] = bots_client.RestartJobs()      # 同 hub_routes 的 _init_restart_jobs
     app.extensions["hub_addbot_base_error"] = _addbot_base_error()
     # requests 底下的 urllib3 在调试级别会把整条地址记进日志，getMe 的地址里就是请求体里的 Telegram 令牌

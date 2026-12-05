@@ -99,7 +99,6 @@ export function pythonAgent(o: { name: string; python: string; repo: string; scr
 export const SHARED: { name: string; script: string[]; interval?: number; calendar?: Record<string, number> }[] = [
   { name: 'jiwen', script: ['jiwen/tick.py'], interval: 300 },
   { name: 'memory-compactor', script: ['memory/memory_compactor.py'], calendar: { Weekday: 0, Hour: 4, Minute: 0 } },
-  { name: 'moments-web', script: ['moments/web.py'] },
   { name: 'voicecall', script: ['voicecall/server.py'] },
 ]
 
@@ -109,10 +108,9 @@ export function pickShared(only: string[] | undefined): { items: typeof SHARED; 
   return { items: SHARED.filter(x => !only || only.includes(x.name)), unknown }
 }
 
-/** 和旧系统的朋友圈网页、电话同时跑时换端口：把 --web-port/--call-port 翻译成对应服务的环境变量 */
-export function sharedPortEnv(webPort?: string, callPort?: string): Record<string, Record<string, string>> {
+/** 和旧系统的电话同时跑时换端口：把 --call-port 翻译成电话服务的环境变量 */
+export function sharedPortEnv(callPort?: string): Record<string, Record<string, string>> {
   return {
-    'moments-web': webPort ? { MOMENTS_WEB_PORT: webPort } : {},
     voicecall: callPort ? { VOICECALL_PORT: callPort } : {},
   }
 }

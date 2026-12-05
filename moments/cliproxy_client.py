@@ -76,7 +76,7 @@ def _reject(status, why="management API 返回 %d"):
     return CliproxyError(502, "cliproxy_reject", why % status, upstream_status=status)
 
 
-#: §0.3 的回落读法搬去 ``moments/env_file.py`` 与 ``hub_auth`` 共用（BUG-21：
+#: §0.3 的回落读法在 ``moments/env_file.py``（BUG-21：原来与 8765 鉴权门的口令读法各写一份，
 #: 口令那一侧漏了回落 = 出货机器上鉴权门恒关）。这两个别名只为不改既有调用点。
 _env_file_path = env_file.hub_env_path
 _parse_env_file = env_file.parse
@@ -98,8 +98,8 @@ VERSION_STAMP_NAME = ".installed-version"
 
 
 def version_stamp_path(env=None):
-    """**真的装上去的那一版**在哪（抽查 11）。仓库里钉的 configs/cliproxy.version
-    是"我们打算装哪一版"，`git pull` 之后两者会分叉。"""
+    """**真的装上去的那一版**在哪（抽查 11）：cliproxy 安装时写下的版本印记。
+    原来仓库里另钉过一份"打算装哪一版"，已随安装脚本移出本仓。"""
     return os.path.join(cliproxy_dir(env), VERSION_STAMP_NAME)
 
 

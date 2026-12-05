@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """「哪些 bot 该被投递、每个投给谁」的唯一来源（混跑期两套配置根）。
 
-盯三件事，都是曾经的错法：
+盯两件事，都是曾经的错法：
 
 1. 「某个 bot 现在算不算在跑」只有一处判定（``bots_registry.running_ids``）：
    名字下**只要有一份启用配置就算在跑**。新系统那份 ``enabled: false`` 的意思是
@@ -10,7 +10,9 @@
    worker 不会被拉起，就是这条判错的后果。
 2. 「同一个人的两份配置留哪一份」只有一处（``config_sources.pick_per_person``）：
    展示面（朋友圈页 chip）与投递面必须挑同一份，两份都启用时不许各投一遍。
-3. 撞名留痕一个进程只写一行（管理台是 launchd 常驻服务，每次渲染都写会一直长）。
+
+原来的第 3 件「撞名留痕一个进程只写一行」量的是 8765 ``moments/web.py`` 的 ``_warn_collision``，
+已随 8765 下线。
 
 全部在 tmp 配置根里跑，不读真实 ``~/.dsh-bot``（HOME 钉在 tmp）。
 """
@@ -154,48 +156,3 @@ def test_启停开关写正在跑的那份(roots):
     _write(roots[1], "dead", enabled=False)
     assert cs.find_path("dead") == roots[1] / "dead.yml"
     assert cs.effective_config("dead")["_bot_id"] == "dead"
-
-
-# ------------------------------------------------------------ 撞名留痕不刷屏
-
-def _cfg(bot_id, life=None, source="dsh", enabled=None):
-    cfg = {"_bot_id": bot_id, "id": bot_id, "_source": source, "display_name": bot_id}
-    if life is not None:
-        cfg["_life_id"] = life
-    if enabled is not None:
-        cfg["enabled"] = enabled
-    return cfg
-
-
-def test_撞名留痕一个进程只写一行(capsys):
-    import moments.web as web
-    web.app.extensions.pop("moments_collision_warned", None)
-    a = _cfg("bot5", life="yasuna", enabled=False)
-    b = _cfg("yasuna", source="legacy")
-    with web.app.app_context():
-        for _ in range(5):
-            web._warn_collision("yasuna", a, b)
-    err = capsys.readouterr().err
-    assert err.count("撞车") == 1, "同一个撞名组合只该提示一次，实得 %r" % err
-    assert "yasuna" in err and "bot5" in err
-
-
-def test_撞名组合变了要重新提示(capsys):
-    import moments.web as web
-    web.app.extensions.pop("moments_collision_warned", None)
-    with web.app.app_context():
-        web._warn_collision("yasuna", _cfg("bot5", life="yasuna", enabled=False),
-                            _cfg("yasuna", source="legacy"))
-        web._warn_collision("chenlulu", _cfg("bot4", life="chenlulu", enabled=False),
-                            _cfg("chenlulu", source="legacy"))
-    err = capsys.readouterr().err
-    assert err.count("撞车") == 2, err
-
-
-def test_没有app上下文时不去重(capsys):
-    """直接调函数的场合（白盒单测）每次都写，别把信号藏起来。"""
-    import moments.web as web
-    for _ in range(2):
-        web._warn_collision("yasuna", _cfg("bot5", life="yasuna", enabled=False),
-                            _cfg("yasuna", source="legacy"))
-    assert capsys.readouterr().err.count("撞车") == 2
