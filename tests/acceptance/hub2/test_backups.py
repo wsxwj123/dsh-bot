@@ -160,13 +160,15 @@ def test_回滚_id带路径穿越_404_backup_not_found(api, global_yml, tmp_path
                   {"version": u.version_of(global_yml)})
     assert ok[0] == 200, f"端点没活着，穿越断言会空过：{ok}"
     before = global_yml.read_bytes()
-    for bad_id in ("..", "_global.yml", "20200101-000000%00", "%2e%2e"):
+    outside_before = outside.read_bytes()
+    # "..%2F..%2Foutside.yml"：17990 不规范化路径，这一段原样交给处理函数，同样当作"没这个备份"
+    for bad_id in ("..", "_global.yml", "20200101-000000%00", "%2e%2e", "..%2F..%2Foutside.yml"):
         code, body = api.post(f"/hub/api/params/backups/{bad_id}/restore",
                               {"version": u.version_of(global_yml)})
         assert code == 404, (bad_id, code, body)
         assert body.get("error") == "backup_not_found", (bad_id, body)
     assert global_yml.read_bytes() == before
-    assert outside.read_text(encoding="utf-8").startswith("user_display_name: x")
+    assert outside.read_bytes() == outside_before, "外部文件被改了"
 
 
 def test_回滚_id跨路径分段_404(api, global_yml):
@@ -175,7 +177,7 @@ def test_回滚_id跨路径分段_404(api, global_yml):
                           {"version": u.version_of(global_yml)})
     assert code == 404, body
     # 17990 的既有约定：错误体是 {"ok": false, "code": 码名, ...}（8765 的 {"error": ...} 形状不迁移）
-    assert body.get("ok") is False and body.get("code") in ("backup_not_found", "not_found"), body
+    assert body.get("ok") is False and body.get("code") == "not_found", body
 
 
 def test_回滚_备份内容不是合法yaml_400_bad_yaml且不写盘(api, global_yml, configs_dir):

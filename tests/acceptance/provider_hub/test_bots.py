@@ -186,9 +186,9 @@ def test_重启端点不接受GET(make_client, tmp_path):
     """
     a = _Api(make_client(HUB_BOTS_FILE=_bots_file(tmp_path, []))[0])
     code, body = a.get("/hub/api/bots/restart")
-    assert code in (404, 405), "GET /hub/api/bots/restart 返回了 %s" % code
+    assert code == 405, "GET /hub/api/bots/restart 返回了 %s" % code
     # 17990 的既有约定：错误体是 {"ok": false, "code": 码名, ...}（8765 的 {"error": ...} 形状不迁移）
-    assert body.get("ok") is False and body.get("code") in ("not_found", "method_not_allowed"), body
+    assert body.get("ok") is False and body.get("code") == "method_not_allowed", body
 
 
 def test_restart_available按新系统根在场判定(make_client, tmp_path):

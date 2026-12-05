@@ -1,0 +1,4 @@
+status: 404
+content-type: application/json
+
+{"error":"not_found"}

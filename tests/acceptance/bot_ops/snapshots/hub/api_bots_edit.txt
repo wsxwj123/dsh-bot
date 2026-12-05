@@ -1,0 +1,4 @@
+status: 200
+content-type: application/json
+
+{"bot_id":"botalpha","display_name":"\u5feb\u7167\u963f\u5c14\u6cd5","persona":"","fish_voice_id":""}

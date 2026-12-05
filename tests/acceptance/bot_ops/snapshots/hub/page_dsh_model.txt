@@ -1,0 +1,923 @@
+status: 200
+content-type: text/html; charset=utf-8
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>供应商与模型 · 管理台</title>
+</head>
+<body>
+
+<style>
+:root{--bg:#ededed;--card:#fff;--ink:#181818;--ink-soft:#555;--ink-faint:#888;
+  --hairline:rgba(0,0,0,.06);--hairline-strong:rgba(0,0,0,.12);--soft-bg:#f7f7f7;
+  --link:#576b95;--wxgreen:#07c160;--danger:#fa5151;
+  --font-body:'Noto Sans SC',-apple-system,system-ui,sans-serif;
+  --font-mono:ui-monospace,'JetBrains Mono',monospace;}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--ink:#f0f0f0;--ink-soft:#c0c0c0;
+  --ink-faint:#8a8a8a;--hairline:rgba(255,255,255,.08);--hairline-strong:rgba(255,255,255,.16);
+  --soft-bg:#2c2c2e;--link:#7d8db5;}}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+/* 上一条把所有元素的外边距清成了零，弹窗自带的居中也跟着没了（贴在左上角），单独还给它 */
+dialog{margin:auto;}
+/* 显隐用的类放在公共样式里：页面一开始绘制它就生效，藏着的面板不会先闪一下 */
+.hidden{display:none !important;}
+body{font-family:var(--font-body);background:var(--bg);color:var(--ink);line-height:1.6;
+  font-size:15px;min-height:100vh;}
+a{color:var(--link);text-decoration:none;}
+.wrap{max-width:760px;margin:0 auto;padding:16px 14px 48px;}
+h1{font-size:19px;font-weight:600;}
+.sub{color:var(--ink-faint);font-size:13px;margin-bottom:16px;}
+.hubnav{background:var(--card);border-bottom:1px solid var(--hairline);position:sticky;top:0;z-index:5;}
+.hubnav-inner{max-width:760px;margin:0 auto;padding:9px 14px;display:flex;gap:8px;
+  flex-wrap:wrap;align-items:center;}
+.chip{font-size:13px;padding:4px 11px;border-radius:14px;background:var(--soft-bg);color:var(--ink-soft);}
+.chip.on{background:var(--wxgreen);color:#fff;}
+.chip.warn{background:rgba(250,81,81,.14);color:var(--danger);font-weight:600;}
+.card{background:var(--card);border:1px solid var(--hairline);border-radius:12px;
+  padding:16px;margin-bottom:14px;}
+.card h2{font-size:15px;font-weight:600;margin-bottom:8px;}
+.muted{color:var(--ink-faint);font-size:12.5px;}
+label{display:block;font-size:13px;color:var(--ink-soft);margin:12px 0 5px;}
+input,select{width:100%;padding:9px 11px;font-size:14px;font-family:var(--font-body);
+  color:var(--ink);background:transparent;border:1px solid var(--hairline-strong);border-radius:8px;}
+.btn{border:none;border-radius:8px;padding:9px 14px;font-size:14px;font-family:var(--font-body);
+  cursor:pointer;background:var(--wxgreen);color:#fff;}
+.btn.ghost{background:var(--soft-bg);color:var(--ink-soft);}
+.btn.danger{background:var(--danger);color:#fff;}
+.btn.mini{padding:4px 9px;font-size:12.5px;}
+.btn:hover{opacity:.85;}
+.btn:disabled{opacity:.45;cursor:not-allowed;}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+table{width:100%;border-collapse:collapse;font-size:13.5px;}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--hairline);vertical-align:middle;}
+th{color:var(--ink-faint);font-weight:500;font-size:12.5px;}
+.mono{font-family:var(--font-mono);font-size:12.5px;}
+.pill{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;
+  background:var(--soft-bg);color:var(--ink-soft);}
+.pill.on{background:rgba(7,193,96,.15);color:var(--wxgreen);}
+.pill.off{background:rgba(250,81,81,.14);color:var(--danger);}
+.empty{color:var(--ink-faint);font-size:13px;padding:12px 0;}
+.navgroup{font-size:12px;color:var(--ink-faint);padding:0 2px;}
+</style>
+
+<!-- console-nav -->
+<script>
+// 三页共用的 fetch 包装。两件事：
+// 1) 401 + Hub-Gate:1 → 跳登录（§1.4 的判别位，不带该头的 401 是业务鉴权失败，不跳）；
+// 2) 501 not_implemented → 标记 todo，页面渲染「未实现」态（M1 空壳期的施工态）。
+async function hubApi(path, opts) {
+  const o = Object.assign({headers: {'Content-Type': 'application/json'}}, opts || {});
+  let r, body = null;
+  try { r = await fetch(path, o); } catch (e) { return {status: 0, body: {}, todo: false}; }
+  try { body = await r.json(); } catch (e) {}
+  if (r.status === 401 && r.headers.get('Hub-Gate') === '1') { location.href = '/login'; }
+  return {status: r.status, body: body || {},
+          todo: r.status === 501 && !!body && body.error === 'not_implemented'};
+}
+function hubSay(el, text) { if (el) el.textContent = text; }
+</script>
+<div class="wrap">
+  <h1>供应商与模型</h1>
+  <div class="sub">新系统（dsh）bot 用的模型与供应商，在这里做完整闭环。改完几秒内生效，正在用它的聊天下一条消息会先写交接摘要再开新会话。</div>
+  <div class="muted" style="margin-bottom:12px">三个来源：内置（网关自带）、配置文件（bot 的 yml 里写的）、自建（在这里加，对全部新系统 bot 生效）。</div>
+
+  <div class="card" id="banner" hidden><div id="banner-text" class="muted"></div></div>
+
+  
+  <div class="row" style="margin-bottom:12px">
+    <button class="btn mini" type="button" id="tab-model">bot 模型</button>
+    <button class="btn mini ghost" type="button" id="tab-providers">供应商</button>
+  </div>
+
+  <div id="pane-model">
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <h2 style="margin:0">bot 用什么模型</h2>
+      <button class="btn ghost mini" type="button" id="refresh">刷新</button>
+    </div>
+    <div class="row" id="msg" style="margin-top:6px"></div>
+    <table class="stack" style="margin-top:8px">
+      <thead><tr><th>bot</th><th>现在用的</th><th>换成</th><th>思考</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>没有在跑的新系统 bot。</div>
+  </div>
+  </div>
+
+  <div id="pane-providers" class="hidden">
+  <div class="card" style="margin-top:14px">
+    <div class="row" style="justify-content:space-between">
+      <h2 style="margin:0">供应商</h2>
+      <button class="btn ghost mini" type="button" id="prefresh">刷新</button>
+    </div>
+    <button class="btn" type="button" id="add-open" style="width:100%;margin-top:8px">添加供应商</button>
+
+    <form id="pform" hidden style="margin-top:10px">
+      <div class="muted" id="form-title"></div>
+      <label for="f-name">名字</label>
+      <input id="f-name" autocomplete="off" spellcheck="false" placeholder="英文字母、数字、-、_，最长 32 个字符">
+      <div class="muted" id="f-name-hint" style="display:none;color:var(--danger)">名字框里这串看起来像密钥，密钥请填在下面的密钥框。</div>
+      <label>接口格式</label>
+      <div class="row">
+        <button class="btn mini" type="button" id="f-api-anthropic">Anthropic 格式</button>
+        <button class="btn mini ghost" type="button" id="f-api-openai">OpenAI 格式</button>
+      </div>
+      <label for="f-base">接口地址</label>
+      <input id="f-base" autocomplete="off" spellcheck="false" placeholder="https://api.example.com">
+      <div class="muted" id="f-key-note" style="display:none">换了主机或格式，需要重新输入密钥（旧密钥不会发给新地址）。</div>
+      <label for="f-key">密钥</label>
+      <input id="f-key" type="password" autocomplete="new-password">
+      <div class="muted" id="f-state" style="margin-top:6px"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" type="submit" id="f-save">保存</button>
+        <button class="btn ghost" type="button" id="f-cancel">取消</button>
+      </div>
+    </form>
+
+    <div class="muted" id="pmsg" style="margin-top:8px"></div>
+    <table class="stack" style="margin-top:8px">
+      <thead><tr><th>名字</th><th>来源</th><th>格式</th><th>模型</th><th>密钥</th><th>正在用</th><th></th></tr></thead>
+      <tbody id="prows"></tbody>
+    </table>
+    <div class="empty" id="pempty" hidden>还没有供应商。</div>
+  </div>
+
+  
+  <details class="card" style="margin-top:14px">
+    <summary>说明</summary>
+    <div class="muted">自建供应商写着网关的 providers.json，改完几秒生效，正在用它的聊天下一条消息换段。加供应商要填密钥，密钥只收不显，列表上只看得到「已配密钥 / 缺密钥」。删除后密钥 10 分钟才从凭据文件删掉，要彻底作废请到供应商后台操作。内置与配置文件来源只读，要改就改网关那边的配置。</div>
+  </details>
+  </div>
+</div>
+
+<template id="tpl-prov-acts">
+  <button class="btn mini" type="button" data-act="refresh">刷新模型列表</button>
+  <button class="btn mini" type="button" data-act="test"
+          title="向上游发一次最小请求验证（会有极少量消耗）">测试连接</button>
+  <button class="btn mini ghost" type="button" data-act="manage">管理</button>
+  <button class="btn mini ghost" type="button" data-act="edit">编辑</button>
+  <button class="btn mini danger" type="button" data-act="del">删除</button>
+</template>
+
+
+<dialog id="pickDialog">
+  <div class="card" style="margin:0;min-width:min(560px,92vw)">
+    <div class="row" style="justify-content:space-between">
+      <h2 style="margin:0" id="pickTitle">挑要保留的模型</h2>
+      <span class="muted" id="pickCount">已选中 0 个</span>
+    </div>
+    <label for="pickSearch">搜索</label>
+    <input id="pickSearch" placeholder="模型 id 子串，大小写不敏感" autocomplete="off" spellcheck="false">
+    <div class="row" style="margin-top:8px">
+      <button class="btn mini ghost" type="button" id="pickAll">全选</button>
+      <button class="btn mini ghost" type="button" id="pickNone">全不选</button>
+      <span class="muted">两个都只作用于当前筛选可见的行</span>
+    </div>
+    <div id="pickList" style="max-height:46vh;overflow:auto;margin-top:8px"></div>
+    <div class="row" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn ghost" type="button" id="pickCancel">取消</button>
+      <button class="btn" type="button" id="pickConfirm">确定</button>
+    </div>
+  </div>
+</dialog>
+
+<template id="pickRowTpl">
+  <div class="row" data-row style="justify-content:space-between;padding:3px 0">
+    <label class="row" style="flex:1;gap:8px;margin:0">
+      <input type="checkbox" data-pick style="width:auto">
+      <span class="mono" data-id></span>
+    </label>
+    <span class="pill" data-tag hidden></span>
+    <span class="muted" data-ctx></span>
+  </div>
+</template>
+
+<style>
+.ppanel td{background:var(--soft-bg);border-radius:8px;}
+/* 页签与弹窗筛选都只切这一个类（§13：页签只切 hidden） */
+.hidden{display:none !important;}
+@media (max-width:430px){
+  .stack thead{display:none;}
+  .stack tr{display:block;padding:6px 0;border-bottom:1px solid var(--hairline);}
+  .stack td{display:block;width:100%;border:none;padding:2px 0;}
+  .stack td::before{content:attr(data-label) " ";color:var(--ink-faint);font-size:12px;}
+}
+</style>
+<script>
+const $ = (id) => document.getElementById(id);
+const msg = $('msg'), pmsg = $('pmsg');
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text != null && text !== '') e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function td(label, node, cls) {
+  const c = el('td', typeof node === 'string' ? node : '', cls);
+  c.setAttribute('data-label', label);
+  if (node && typeof node !== 'string') c.appendChild(node);
+  return c;
+}
+const API_LABEL = {'openai-completions': 'OpenAI 格式', 'anthropic-messages': 'Anthropic 格式',
+                   'openai-responses': 'OpenAI Responses 格式', 'deepseek-official': 'DeepSeek 官方'};
+const SOURCE_LABEL = {custom: '自建', config: '配置文件', builtin: '内置'};
+const KEY_LABEL = {ok: '已配密钥', missing: '缺密钥', unknown: '密钥不明', none: '不需要'};
+// 档位名只在点开「思考」之后由 JS 生成，初始 HTML 里没有（验收测试钉住这一条）。
+const EFFORT_LABEL = {off: '关', low: '低', high: '高', max: '最高'};
+
+let bots = [], provs = [], provEls = {};
+let formMode = null, formApi = 'anthropic-messages', formInit = {name: '', base: '', api: 'anthropic-messages'};
+let openPanel = null;             // {name, tr, msg}
+let providersUnreadable = false;
+
+// 名字框里粘了密钥形状的串就地拦下（网关的成功文案会把名字回显出来，
+// 粘进名字框的话密钥会以「供应商名」的身份出现在页面与日志里）。
+function looksLikeSecret(s) {
+  if (typeof s !== 'string' || s.length < 8) return false;
+  if (/\s/.test(s) || s.startsWith('http')) return false;
+  return /[A-Za-z]/.test(s) && /[0-9]/.test(s);
+}
+function hostOf(url) {
+  try { return new URL(url).host; } catch (e) { return ''; }
+}
+
+async function load() {
+  const r = await hubApi('/hub/api/dsh-model');
+  if (r.status !== 200) { showRetry(r.status); return; }   // 读失败不清空旧内容
+  const body = r.body || {};
+  bots = body.bots || [];
+  provs = body.providers || [];
+  renderBots(bots);
+  renderProviders(provs);
+  paintBanner();
+  restorePanel();
+}
+function showRetry(code) {
+  msg.textContent = '';
+  msg.appendChild(el('span', '读取失败（' + code + '）', 'muted'));
+  const b = el('button', '重试', 'btn ghost mini');
+  b.type = 'button';
+  b.onclick = load;
+  msg.appendChild(b);
+}
+function paintBanner() {
+  const alive = bots.some((b) => !b.error);
+  let t = '', block = false;
+  if (providersUnreadable) {
+    t = '共用供应商文件读不了，先修好 ~/.dsh-bot/providers.json。';
+    block = true;
+  } else if (!alive) {
+    t = '没有在运行的新系统 bot，供应商现在看不到也改不了。先把 bot 起起来。';
+    block = true;
+  }
+  $('banner').hidden = !t;
+  $('banner-text').textContent = t;
+  $('add-open').disabled = block;
+}
+
+// ── bot 表 ────────────────────────────────────────────────
+function renderBots(list) {
+  const tbody = $('rows');
+  tbody.textContent = '';
+  $('empty').hidden = list.length > 0;
+  for (const b of list) {
+    const tr = document.createElement('tr');
+    tr.appendChild(td('bot', b.name + (b.name !== b.id ? '（' + b.id + '）' : '')));
+    if (b.error) {
+      tr.appendChild(td('现在用的', '网关没响应：' + b.error, 'muted'));
+      tbody.appendChild(tr);
+      continue;
+    }
+    const cur = b.current.provider + ' / ' + b.current.model;
+    const same = b.current.provider === b.config.provider && b.current.model === b.config.model;
+    tr.appendChild(td('现在用的', cur + (same ? '' : '（命令换的）'), 'mono'));
+    const sel = document.createElement('select');
+    const def = document.createElement('option');
+    def.value = 'default';
+    def.textContent = '配置文件里的：' + b.config.provider + ' / ' + b.config.model;
+    sel.appendChild(def);
+    for (const c of b.choices || []) {
+      const o = document.createElement('option');
+      o.value = c.provider + '/' + c.model;
+      o.textContent = c.provider + ' / ' + c.model;
+      if (c.provider === b.current.provider && c.model === b.current.model && !same) o.selected = true;
+      sel.appendChild(o);
+    }
+    tr.appendChild(td('换成', sel));
+    const effBtn = el('button', '思考', 'btn mini ghost');
+    effBtn.type = 'button';
+    effBtn.onclick = () => toggleEffort(tr, b);
+    tr.appendChild(td('思考', effBtn));
+    const btn = el('button', '换', 'btn mini');
+    btn.type = 'button';
+    btn.onclick = async () => {
+      btn.disabled = true;
+      const s = await hubApi('/hub/api/dsh-model/' + encodeURIComponent(b.id),
+                             {method: 'POST', body: JSON.stringify({spec: sel.value})});
+      btn.disabled = false;
+      showMsg(b.name + '：' + ((s.body && (s.body.text || s.body.detail)) || ('失败（' + s.status + '）')));
+      if (s.status === 200) load();
+    };
+    // 操作列：编辑（改名 / 人设 / 音色，弹窗与 bot 状态页共用一份）+ 换模型
+    const act = el('div', null, 'row');
+    const editBtn = el('button', '编辑', 'btn mini ghost');
+    editBtn.type = 'button';
+    editBtn.onclick = () => openEdit(b.id, editBtn);
+    act.appendChild(editBtn);
+    act.appendChild(btn);
+    tr.appendChild(td('', act));
+    tbody.appendChild(tr);
+  }
+}
+
+// 档位懒加载：点开才问网关。自建供应商的模型不声明档位，choices 是空数组。
+function toggleEffort(tr, b) {
+  const next = tr.nextElementSibling;
+  if (next && next.classList.contains('effpanel')) { next.remove(); return; }
+  document.querySelectorAll('tr.effpanel').forEach((x) => x.remove());
+  const panel = document.createElement('tr');
+  panel.className = 'effpanel';
+  const cell = el('td', '读取中…', 'muted');
+  cell.colSpan = 5;
+  panel.appendChild(cell);
+  tr.after(panel);
+  (async () => {
+    const r = await hubApi('/hub/api/dsh-model/' + encodeURIComponent(b.id) + '/effort');
+    cell.textContent = '';
+    if (r.status !== 200) {
+      cell.textContent = (r.body && (r.body.detail || r.body.text)) || ('读取失败（' + r.status + '）');
+      return;
+    }
+    const choices = (r.body && r.body.choices) || [];
+    if (!choices.length) { cell.textContent = '这个模型不支持调思考强度'; return; }
+    const row = el('div', null, 'row');
+    row.appendChild(el('span', '思考强度', 'muted'));
+    for (const c of choices) {
+      const isCur = r.body.current === c;
+      const b2 = el('button', EFFORT_LABEL[c] || c, isCur ? 'btn mini' : 'btn mini ghost');
+      b2.type = 'button';
+      b2.disabled = isCur;
+      b2.onclick = async () => {
+        b2.disabled = true;
+        const s = await hubApi('/hub/api/dsh-model/' + encodeURIComponent(b.id) + '/effort',
+                               {method: 'POST', body: JSON.stringify({effort: c})});
+        showMsg(b.name + '：' + ((s.body && (s.body.text || s.body.detail)) || ('失败（' + s.status + '）')));
+        if (s.status === 200) load(); else b2.disabled = false;
+      };
+      row.appendChild(b2);
+    }
+    cell.appendChild(row);
+  })();
+}
+
+// ── 供应商表 ──────────────────────────────────────────────
+function renderProviders(list) {
+  const tbody = $('prows');
+  tbody.textContent = '';
+  provEls = {};
+  $('pempty').hidden = list.length > 0;
+  const users = {};
+  for (const b of bots) {
+    const p = b.current && b.current.provider;
+    if (p) (users[p] = users[p] || []).push(b.id);
+  }
+  for (const p of list) {
+    const tr = document.createElement('tr');
+    provEls[p.name] = tr;
+    const nameTd = td('名字', p.name, 'mono');
+    if (users[p.name]) { nameTd.style.fontWeight = '700'; nameTd.style.background = 'var(--soft-bg)'; }
+    tr.appendChild(nameTd);
+    tr.appendChild(td('来源', el('span', SOURCE_LABEL[p.source] || p.source || '?', 'pill')));
+    tr.appendChild(td('格式', API_LABEL[p.api] || p.api || '?'));
+    tr.appendChild(td('模型', (p.models != null ? p.models : '?') + ' 个模型'));
+    const keyCls = p.key === 'ok' ? 'pill on' : (p.key === 'missing' ? 'pill off' : 'pill');
+    tr.appendChild(td('密钥', el('span', KEY_LABEL[p.key] || p.key || '?', keyCls)));
+    tr.appendChild(td('正在用', users[p.name] ? ('正在用 ' + users[p.name].join('、')) : '—', 'muted'));
+    const act = td('', '');
+    // 配置有误的自建条目（网关校验不通过的）所有操作都会被网关拒（409 disabled），
+    // 整条只读，给一行提示让人去改 providers.json，不给按钮白点。
+    const broken = p.source === 'custom' && p.api == null;
+    if (broken) {
+      act.appendChild(el('div', p.note || '配置有误，未启用', 'muted'));
+      act.appendChild(el('div', '这条改不了，要修就手动改 ~/.dsh-bot/providers.json。', 'muted'));
+    } else {
+      if (p.enabled === false) act.appendChild(el('div', '未启用：' + (p.note || '原因未知'), 'muted'));
+      if (p.source === 'custom') {
+        act.appendChild(provActs(p));
+      } else {
+        act.appendChild(el('span', '改配置文件才能动', 'muted'));
+      }
+    }
+    tr.appendChild(act);
+    tbody.appendChild(tr);
+  }
+}
+
+function provActs(p) {
+  const box = el('div', null, 'row');
+  box.appendChild($('tpl-prov-acts').content.cloneNode(true));
+  const q = (a) => box.querySelector('[data-act="' + a + '"]');
+  q('refresh').onclick = () => refreshProvider(p, q('refresh'));
+  q('test').onclick = () => testProvider(p, q('test'));
+  q('manage').onclick = () => togglePanel(p);
+  q('edit').onclick = () => openForm('modify', p);
+  q('del').onclick = () => removeProvider(p);
+  return box;
+}
+
+// 「刷新模型列表」是两步（§11d）：先只拉不写（preview），拿到候选再弹窗勾选。
+// 拉取失败**不开弹窗**，照旧把错误显示在消息区；成功分支把行内按钮一直禁用着，
+// 由弹窗关闭时恢复（弹窗打开期间不许重复拉取）。
+let pickBtn = null;                 // 触发这次弹窗的行内按钮
+async function refreshProvider(p, btn) {
+  btn.disabled = true;
+  const s = await hubApi('/hub/api/dsh-model/provider/' + encodeURIComponent(p.name) + '/preview',
+                         {method: 'POST', body: JSON.stringify({})});
+  if (s.status === 200 && s.body && s.body.ok) {
+    pickBtn = btn;
+    openPick(p, s.body.models || [], s.body.list_rev);
+    return;
+  }
+  btn.disabled = false;
+  persistMsg(p.name + '：' + ((s.body && (s.body.text || s.body.detail || s.body.error)) || ('失败（' + s.status + '）')));
+}
+
+// §12c：测试连接。真发一次最小对话请求（网关侧），成功失败都走 persistMsg，
+// 不弹确认、不重拉列表；测试期间按钮禁用、文案「测试中…」。
+async function testProvider(p, btn) {
+  const before = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '测试中…';
+  const s = await hubApi('/hub/api/dsh-model/provider/' + encodeURIComponent(p.name) + '/test',
+                         {method: 'POST', body: JSON.stringify({})});
+  btn.disabled = false;
+  btn.textContent = before;
+  persistMsg(p.name + '：' + ((s.body && (s.body.text || s.body.detail || s.body.error)) || ('失败（' + s.status + '）')));
+}
+
+// ── 勾选弹窗（§11d）────────────────────────────────────
+// 默认勾选照用网关算好的 default_checked，页面不算规则；标记由行里的 manual / in_list / in_fetched 判断。
+// 搜索只切行的 hidden 类，不重建元素 —— 勾选状态挂在元素上，过滤不丢。
+// rev 是预览拿到的清单指纹，确定时带回去：打开弹窗之后清单被别处改过，网关就不保存这次勾选。
+let pickCtx = null;                 // {p, rev, rows: [{id, el, box}]}
+const openPick = function (p, models, rev) {
+  const list = $('pickList');
+  list.textContent = '';
+  $('pickTitle').textContent = '挑要保留的模型：' + p.name;
+  $('pickSearch').value = '';
+  pickCtx = {p: p, rev: rev, rows: []};
+  const tpl = $('pickRowTpl');
+  for (const m of models) {
+    const node = tpl.content.cloneNode(true);
+    const row = node.querySelector('[data-row]');
+    const box = node.querySelector('[data-pick]');
+    box.checked = !!m.default_checked;
+    box.addEventListener('change', paintPickCount);
+    node.querySelector('[data-id]').textContent = m.id;
+    const tag = node.querySelector('[data-tag]');
+    // 从上到下先命中先用：不在清单的只标「新」，哪怕手填名单里有它
+    let mark = '';
+    if (!m.in_list) mark = '新';
+    else if (m.manual && !m.in_fetched) mark = '手动、对方这次没返回';
+    else if (m.manual) mark = '手动';
+    else if (!m.in_fetched) mark = '对方这次没返回';
+    if (mark) { tag.textContent = mark; tag.hidden = false; }
+    const ctx = node.querySelector('[data-ctx]');
+    if (m.contextWindow != null) ctx.textContent = '上下文 ' + m.contextWindow;
+    list.appendChild(node);
+    pickCtx.rows.push({id: m.id, el: row, box: box});
+  }
+  paintPickCount();
+  $('pickDialog').showModal();
+};
+
+function paintPickCount() {
+  const n = pickCtx ? pickCtx.rows.filter((r) => r.box.checked).length : 0;
+  $('pickCount').textContent = '已选中 ' + n + ' 个';
+}
+
+function pickVisible(checked) {
+  if (!pickCtx) return;
+  for (const r of pickCtx.rows) {
+    if (r.el.classList.contains('hidden')) continue;   // 只作用于当前可见行
+    r.box.checked = checked;
+  }
+  paintPickCount();
+}
+
+function closePick() {
+  const dlg = $('pickDialog');
+  if (dlg.open) dlg.close();
+  if (pickBtn) { pickBtn.disabled = false; pickBtn = null; }
+  pickCtx = null;
+}
+
+async function confirmPick() {
+  if (!pickCtx) return;
+  const p = pickCtx.p;
+  const ids = pickCtx.rows.filter((r) => r.box.checked).map((r) => r.id);   // 含被过滤隐藏的
+  const payload = {only: ids};
+  if (typeof pickCtx.rev === 'string' && pickCtx.rev) payload.rev = pickCtx.rev;
+  closePick();
+  persistMsg(p.name + '：正在按勾选落盘…');
+  const s = await hubApi('/hub/api/dsh-model/provider/' + encodeURIComponent(p.name) + '/refresh',
+                         {method: 'POST', body: JSON.stringify(payload)});
+  const t = (s.body && (s.body.text || s.body.detail || s.body.error)) || ('失败（' + s.status + '）');
+  await load();                       // 非 200 也重拉：结果以列表为准（与 504 的既有口径一致）
+  persistMsg(p.name + '：' + t);
+}
+$('pickAll').onclick = () => pickVisible(true);
+$('pickNone').onclick = () => pickVisible(false);
+$('pickConfirm').onclick = confirmPick;
+$('pickCancel').onclick = closePick;
+$('pickDialog').addEventListener('cancel', (e) => { e.preventDefault(); closePick(); });
+$('pickDialog').addEventListener('click', (e) => { if (e.target === $('pickDialog')) closePick(); });
+$('pickSearch').addEventListener('input', () => {
+  const q = $('pickSearch').value.trim().toLowerCase();
+  if (!pickCtx) return;
+  for (const r of pickCtx.rows) {
+    r.el.classList.toggle('hidden', !!q && r.id.toLowerCase().indexOf(q) < 0);
+  }
+});
+
+async function removeProvider(p) {
+  if (!confirm('删除供应商「' + p.name + '」？会同时删除它的密钥，10 分钟后从凭据文件删掉。')) return;
+  const s = await hubApi('/hub/api/dsh-model/provider/' + encodeURIComponent(p.name) + '/remove',
+                         {method: 'POST', body: JSON.stringify({})});
+  const t = p.name + '：' + ((s.body && (s.body.text || s.body.detail || s.body.error)) || ('失败（' + s.status + '）'));
+  if (s.body && s.body.error === 'providers_unreadable') providersUnreadable = true;
+  paintBanner();
+  if (s.status === 200) {
+    persistMsg(t);
+    await load();
+  } else if (s.status === 504) {
+    // 504 贴着网关最坏情况，这次删除可能已经写进去了，重拉列表让用户核对，
+    // 不能停留在原状诱导用户再点一次（那就是第二次写）。
+    persistMsg(t + '，列表已重新拉取，请核对。');
+    await load();
+  } else {
+    persistMsg(t);
+  }
+}
+
+// ── 「管理」面板：同一时间只开一个 ────────────────────────
+function closePanel() {
+  if (openPanel && openPanel.tr) {
+    const next = openPanel.tr.nextElementSibling;
+    if (next && next.classList.contains('ppanel')) next.remove();
+  }
+  openPanel = null;
+}
+function togglePanel(p) {
+  if (openPanel && openPanel.name === p.name) { closePanel(); return; }
+  closePanel();
+  const tr = provEls[p.name];
+  if (!tr) return;
+  const panel = document.createElement('tr');
+  panel.className = 'ppanel';
+  const cell = el('td', '', '');
+  cell.colSpan = 7;
+  panel.appendChild(cell);
+  tr.after(panel);
+  const m = el('div', '', 'muted');
+  const body = el('div', '', '');
+  cell.appendChild(m);
+  cell.appendChild(body);
+  openPanel = {name: p.name, tr: tr, msg: m};
+  drawPanel(body, p);
+}
+function drawPanel(body, p) {
+  body.textContent = '';
+  const models = p.model_list || [];
+  body.appendChild(el('div', models.length + ' 个模型', 'muted'));
+  for (const m of models) {
+    const row = el('div', null, 'row');
+    row.style.marginTop = '6px';
+    row.appendChild(el('span', m.id, 'mono'));
+    row.appendChild(el('span', '上下文 ' + (m.contextWindow != null ? m.contextWindow : '?'), 'muted'));
+    // 可识图开关：勾上＝input 含 image（同时保留 text），取消＝清掉 input、回到只看文字。
+    // 走既有的 modelAction：失败时它会重拉列表（勾选回到服务端状态）并把错误写进面板提示。
+    const lbImage = document.createElement('label');
+    lbImage.className = 'muted';
+    const cbImage = document.createElement('input');
+    cbImage.type = 'checkbox';
+    cbImage.style.width = 'auto';
+    cbImage.checked = Array.isArray(m.input) && m.input.includes('image');
+    cbImage.onchange = () => modelAction(p, {action: 'set_input', id: m.id,
+                                             input: cbImage.checked ? ['text', 'image'] : []});
+    lbImage.appendChild(cbImage);
+    lbImage.appendChild(el('span', '可识图', 'muted'));
+    row.appendChild(lbImage);
+    const bEdit = el('button', '改上下文', 'btn mini ghost');
+    bEdit.type = 'button';
+    bEdit.onclick = () => editContext(row, m, body, p);
+    const bDel = el('button', '删', 'btn mini danger');
+    bDel.type = 'button';
+    bDel.onclick = () => modelAction(p, {action: 'remove', id: m.id});
+    row.appendChild(bEdit);
+    row.appendChild(bDel);
+    body.appendChild(row);
+  }
+  const add = el('div', null, 'row');
+  add.style.marginTop = '10px';
+  add.appendChild(el('span', '加一个模型', 'muted'));
+  const nameIn = document.createElement('input');
+  nameIn.placeholder = '模型名';
+  nameIn.style.maxWidth = '180px';
+  nameIn.autocomplete = 'off';
+  const ctxIn = document.createElement('input');
+  ctxIn.placeholder = '上下文长度（可留空）';
+  ctxIn.style.maxWidth = '180px';
+  ctxIn.autocomplete = 'off';
+  // 只管新增这一个模型；勾选可识图、改上下文是即点即存的，不用点这里。
+  const bAdd = el('button', '添加模型', 'btn mini');
+  bAdd.type = 'button';
+  bAdd.disabled = true;                       // 名字空着就不让点，免得后端回一句看不懂的报错
+  nameIn.addEventListener('input', () => { bAdd.disabled = !nameIn.value.trim(); });
+  bAdd.onclick = () => {
+    const payload = {action: 'add', id: nameIn.value.trim()};
+    const t = ctxIn.value.trim();
+    if (t) payload.contextWindow = Number(t);
+    modelAction(p, payload);
+  };
+  add.appendChild(nameIn);
+  add.appendChild(ctxIn);
+  add.appendChild(bAdd);
+  body.appendChild(add);
+  const hint = el('div', '勾选「可识图」、改上下文保存后会立即生效，不需要再点「添加模型」。', 'muted');
+  hint.style.marginTop = '6px';
+  body.appendChild(hint);
+}
+function editContext(row, m, body, p) {
+  row.textContent = '';
+  row.appendChild(el('span', m.id, 'mono'));
+  const inp = document.createElement('input');
+  inp.style.maxWidth = '160px';
+  inp.placeholder = '1024 到 100000000 的整数';
+  inp.inputMode = 'numeric';
+  inp.value = m.contextWindow != null ? String(m.contextWindow) : '';
+  row.appendChild(inp);
+  const bSave = el('button', '保存', 'btn mini');
+  bSave.type = 'button';
+  bSave.onclick = () => modelAction(p, {action: 'set_context', id: m.id, contextWindow: Number(inp.value)});
+  const bCancel = el('button', '取消', 'btn mini ghost');
+  bCancel.type = 'button';
+  bCancel.onclick = () => drawPanel(body, p);
+  row.appendChild(bSave);
+  row.appendChild(bCancel);
+}
+async function modelAction(p, payload) {
+  const keep = (openPanel && openPanel.name) || p.name;
+  if (openPanel) openPanel.msg.textContent = '正在提交…';
+  const r = await hubApi('/hub/api/dsh-model/provider/' + encodeURIComponent(p.name) + '/models',
+                         {method: 'POST', body: JSON.stringify(payload)});
+  const t = (r.body && (r.body.text || r.body.detail || r.body.error)) || ('失败（' + r.status + '）');
+  if (r.body && r.body.error === 'providers_unreadable') providersUnreadable = true;
+  await load();
+  if (openPanel && openPanel.name === keep) openPanel.msg.textContent = t;
+  else persistMsg(t);
+}
+function restorePanel() {
+  const name = openPanel && openPanel.name;
+  closePanel();
+  if (!name) return;
+  const p = provs.find((x) => x.name === name);
+  if (p) togglePanel(p);
+}
+
+// ── 添加 / 编辑表单 ───────────────────────────────────────
+function setApi(v) {
+  formApi = v === 'openai-completions' ? 'openai-completions' : 'anthropic-messages';
+  $('f-api-anthropic').className = 'btn mini' + (formApi === 'anthropic-messages' ? '' : ' ghost');
+  $('f-api-openai').className = 'btn mini' + (formApi === 'openai-completions' ? '' : ' ghost');
+  paintKeyNote();
+}
+function paintKeyNote() {
+  if (formMode !== 'modify') { $('f-key-note').style.display = 'none'; return; }
+  const changed = hostOf($('f-base').value.trim()) !== hostOf(formInit.base) || formApi !== formInit.api;
+  $('f-key-note').style.display = changed ? '' : 'none';
+}
+function openForm(mode, p) {
+  formMode = mode;
+  const nameIn = $('f-name');
+  nameIn.value = p ? p.name : '';
+  nameIn.readOnly = mode === 'modify';
+  nameIn.style.background = mode === 'modify' ? 'var(--soft-bg)' : '';
+  const base = (p && p.base_url) || '';
+  $('f-base').value = base;
+  $('f-key').value = '';
+  $('f-key').placeholder = mode === 'modify' ? '留空 = 不修改' : '';
+  $('f-name-hint').style.display = 'none';
+  $('f-key-note').style.display = 'none';
+  $('form-title').textContent = mode === 'modify'
+    ? ('编辑供应商「' + p.name + '」，名字不能改，要改就删了重建') : '添加供应商';
+  $('f-state').textContent = '';
+  formInit = {name: (p ? p.name : ''), base: base, api: (p && p.api === 'openai-completions') ? 'openai-completions' : 'anthropic-messages'};
+  setApi(formInit.api);
+  $('pform').hidden = false;
+  $('pform').scrollIntoView({block: 'nearest'});
+  nameIn.focus();
+}
+function closeForm() {
+  formMode = null;
+  $('pform').hidden = true;
+  $('f-key').value = '';
+  $('f-name-hint').style.display = 'none';
+  $('f-key-note').style.display = 'none';
+  $('f-state').textContent = '';
+}
+function formDirty() {
+  return $('f-name').value.trim() !== formInit.name
+      || $('f-base').value.trim() !== formInit.base
+      || $('f-key').value !== '';
+}
+async function submitForm(e) {
+  e.preventDefault();
+  const name = $('f-name').value.trim();
+  const baseURL = $('f-base').value.trim();
+  const key = $('f-key').value;
+  if (!name) { $('f-state').textContent = '名字不能为空。'; return; }
+  if (looksLikeSecret(name)) { $('f-name-hint').style.display = ''; $('f-name').focus(); return; }
+  $('f-name-hint').style.display = 'none';
+  const btn = $('f-save');
+  btn.disabled = true;
+  $('f-state').textContent = '正在拉模型列表，最多等 45 秒…';
+  const r = await hubApi('/hub/api/dsh-model/provider/save', {
+    method: 'POST',
+    body: JSON.stringify({name: name, api: formApi, baseURL: baseURL, key: key, mode: formMode}),
+  });
+  btn.disabled = false;
+  $('f-key').value = '';                  // 提交后立刻清掉，页面不留存密钥
+  const t = (r.body && (r.body.text || r.body.detail || r.body.error)) || ('失败（' + r.status + '）');
+  if (r.body && r.body.error === 'providers_unreadable') { providersUnreadable = true; paintBanner(); }
+  if (r.status === 200) {
+    closeForm();
+    persistMsg(t);
+    await load();
+  } else if (r.status === 504) {
+    // 504 贴着网关最坏情况，这次操作可能已经写进去了：重拉列表让用户核对，
+    // 不能把表单留在原地诱导用户再点一次（那就是第二次写）。
+    closeForm();
+    persistMsg(t + '，列表已重新拉取，请核对。');
+    await load();
+  } else {
+    $('f-state').textContent = t;          // 业务失败：表单保持展开，方便改完重试
+  }
+}
+
+function showMsg(t) { msg.textContent = t; }
+function persistMsg(t) { pmsg.textContent = t; }
+
+// ── 页签（§13）：只切 hidden 类，两个 pane 的元素与文案全在初始 HTML 里 ──
+function switchTab(name) {
+  const model = name !== 'providers';
+  $('pane-model').classList.toggle('hidden', !model);
+  $('pane-providers').classList.toggle('hidden', model);
+  $('tab-model').className = 'btn mini' + (model ? '' : ' ghost');
+  $('tab-providers').className = 'btn mini' + (model ? ' ghost' : '');
+}
+$('tab-model').onclick = () => switchTab('model');
+$('tab-providers').onclick = () => switchTab('providers');
+// 编辑弹窗（共享片段）保存成功后把那句提示交到这里：显示在 bot 表上面的消息位
+// （与「换」模型同一个出口），再重拉本页，好让名字跟着变
+function onBotEdited(text) { showMsg(text); load(); }
+
+$('add-open').onclick = () => openForm('create', null);
+$('refresh').onclick = load;
+$('prefresh').onclick = load;
+$('f-api-anthropic').onclick = () => setApi('anthropic-messages');
+$('f-api-openai').onclick = () => setApi('openai-completions');
+$('f-base').addEventListener('input', paintKeyNote);
+$('f-cancel').onclick = () => {
+  if (formDirty() && !confirm('表单里填的内容会丢掉，确定取消吗？')) return;
+  closeForm();
+};
+$('pform').addEventListener('submit', submitForm);
+load();
+</script>
+
+
+<dialog id="editDialog">
+  <div class="card" style="margin:0;width:min(720px,92vw);max-height:88vh;overflow:auto">
+    <h2 style="margin:0 0 4px">编辑 bot</h2>
+    <div class="muted" id="edit-who"></div>
+    <label for="edit-name">显示名</label>
+    <input id="edit-name" autocomplete="off" spellcheck="false" placeholder="1-64 字，不含控制字符">
+    <label for="edit-persona">人设正文（最多 65536 个字）</label>
+    <textarea id="edit-persona" rows="16"
+      style="width:100%;min-height:320px;resize:vertical;padding:9px 11px;font-size:14px;
+             font-family:var(--font-body);color:var(--ink);background:transparent;
+             border:1px solid var(--hairline-strong);border-radius:8px"></textarea>
+    <div id="voice-box">
+      <label for="edit-voice">音色 id（留空 = 这只 bot 不发语音）</label>
+      <input id="edit-voice" autocomplete="off" spellcheck="false"
+             placeholder="字母、数字、下划线或连字符，最长 64">
+    </div>
+    <div class="muted" id="edit-msg" style="margin-top:8px"></div>
+    <div class="row" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn ghost" type="button" id="edit-cancel">取消</button>
+      <button class="btn" type="button" id="edit-save">保存</button>
+    </div>
+  </div>
+</dialog>
+<script>
+// 三格与请求体的键一一对应。原值与现值都经 editValues() 从输入框里读出来：输入框会把
+// 换行之类规整掉，拿接口给的原串去比的话，没动过的格子也会被当成改过而交上去。
+const EDIT_FIELDS = {display_name: 'edit-name', persona: 'edit-persona', fish_voice_id: 'edit-voice'};
+// {botId, btn, seq, orig}：btn 是打开弹窗的那枚行内按钮；orig 是读成功时三格的原值，
+// 没读成功就一直是 null（那就没有东西可比，不许存）
+let editCtx = null;
+// 每次打开加一。读取的响应回来先核对这个号：对不上就是别的那一次打开发出去的，整个丢掉
+let editSeq = 0;
+
+function editValues() {
+  const now = {};
+  for (const key of Object.keys(EDIT_FIELDS)) now[key] = $(EDIT_FIELDS[key]).value;
+  return now;
+}
+
+// 打开：三格清空、保存禁用、显示「读取中…」，GET 回来再填。保存按钮只在读成功之后才放开：
+// 读不出现在的内容就没有原值可比，这时候让人存，等于拿空着的格子去盖掉人设与音色。
+async function openEdit(botId, btn) {
+  const dlg = $('editDialog');
+  // 上一次打开没走 closeEdit 就被这一次顶掉了：把它那枚行内按钮还回去
+  if (editCtx && editCtx.btn && editCtx.btn !== btn) editCtx.btn.disabled = false;
+  const seq = ++editSeq;
+  editCtx = {botId: botId, btn: btn || null, seq: seq, orig: null};
+  if (btn) btn.disabled = true;
+  $('edit-save').disabled = true;
+  $('edit-who').textContent = botId;
+  $('edit-name').value = '';
+  $('edit-persona').value = '';
+  $('edit-voice').value = '';
+  $('edit-msg').textContent = '读取中…';
+  if (!dlg.open) dlg.showModal();
+  const r = await hubApi('/hub/api/bots/' + encodeURIComponent(botId) + '/edit');
+  // 响应要对得上号：弹窗已经关了，或者现在开着的不是发出这次读取的那一次打开，什么都不填
+  if (!dlg.open || !editCtx || editCtx.seq !== seq) return;
+  if (r.status !== 200) {
+    $('edit-msg').textContent = '读不出这只 bot 现在的内容，所以不能在这里改：'
+      + ((r.body && (r.body.detail || r.body.error)) || ('读取失败（' + r.status + '）'));
+    return;                                     // 保存保持禁用
+  }
+  const b = r.body || {};
+  $('edit-name').value = b.display_name || '';
+  $('edit-persona').value = b.persona || '';
+  $('edit-voice').value = b.fish_voice_id || '';
+  editCtx.orig = editValues();
+  $('edit-save').disabled = false;
+  $('edit-msg').textContent = '';
+}
+
+function closeEdit() {
+  const dlg = $('editDialog');
+  if (dlg.open) dlg.close();
+  if (editCtx && editCtx.btn) editCtx.btn.disabled = false;
+  editCtx = null;
+}
+
+// 只提交改过的键（后端是「给哪个键改哪个」）：三格现在的值与读成功时记下的原值比，
+// 不一样的才放进请求体，一个都没改就不发请求。以前每次三个键全交，读失败后填个名字
+// 点保存，空着的人设框就把人设写成了空文件。
+async function saveEdit() {
+  const ctx = editCtx;
+  if (!ctx || !ctx.orig) return;                // 按钮此时本来就是禁用的，这里再把一道关
+  const now = editValues();
+  const body = {};
+  for (const key of Object.keys(now)) {
+    if (now[key] !== ctx.orig[key]) body[key] = now[key];
+  }
+  if (!Object.keys(body).length) { $('edit-msg').textContent = '没有改动'; return; }
+  const btn = $('edit-save');
+  btn.disabled = true;
+  $('edit-msg').textContent = '保存中…';
+  const r = await hubApi('/hub/api/bots/' + encodeURIComponent(ctx.botId) + '/edit',
+                         {method: 'POST', body: JSON.stringify(body)});
+  const said = ctx.botId + '：' + ((r.body && r.body.text) || '已保存');
+  if (editCtx !== ctx) {
+    // 保存还没回来，这一次打开就已经被关掉了（现在开着的可能是另一只）：弹窗不是它的，
+    // 不去动；存成功了页面仍然要知道，好重拉名单
+    if (r.status === 200 && typeof onBotEdited === 'function') onBotEdited(said);
+    return;
+  }
+  btn.disabled = false;
+  if (r.status === 200) {
+    closeEdit();
+    if (typeof onBotEdited === 'function') onBotEdited(said);
+    return;
+  }
+  $('edit-msg').textContent = (r.body && (r.body.detail || r.body.error || r.body.text))
+                              || ('保存失败（' + r.status + '）');
+}
+
+$('edit-save').onclick = saveEdit;
+$('edit-cancel').onclick = closeEdit;
+// 关闭只有三条路：取消、Esc、保存成功。点弹窗外面不关：拖着选文字时在框外松手，
+// 会把整篇输入丢掉。
+$('editDialog').addEventListener('cancel', (e) => { e.preventDefault(); closeEdit(); });
+</script>
+</body>
+</html>

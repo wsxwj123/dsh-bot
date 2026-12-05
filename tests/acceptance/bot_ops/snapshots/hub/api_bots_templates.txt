@@ -1,0 +1,4 @@
+status: 200
+content-type: application/json
+
+{"templates":[{"id":"_persona_basic","display_name":"\u57fa\u7840\u4eba\u8bbe\uff08\u901a\u7528\u6a21\u677f\uff09"},{"id":"botalpha","display_name":"\u5feb\u7167\u963f\u5c14\u6cd5"}]}

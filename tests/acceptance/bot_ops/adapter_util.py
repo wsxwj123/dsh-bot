@@ -463,14 +463,19 @@ def console_guard():
 def adapter(sandbox, tmp_path, monkeypatch, launchctl, heartbeat, as_darwin, console_guard):
     """适配服务的测试环境。
 
-    - 令牌文件经 DSH_CONSOLE_TOKEN_FILE 指到临时目录；
+    - 令牌文件经 DSH_CONSOLE_TOKEN_FILE 指到临时目录（``<tmp_path>/console-token/adapter.token``，
+      与 hub_test_client / web_client 是同一个文件）。同一用例不要同时用 adapter 与 hub_test_client：
+      两者会互相覆盖令牌、悄悄改变结果。这里发现令牌文件已存在就立刻失败；
     - 假的启动项管理程序已装上（conftest.py 的 launchctl 夹具），任何调用都会被记下；
     - 假家目录、临时配置目录由 conftest.py 的 sandbox（自动生效）设好，HOME 与 USERPROFILE 都换了。
     """
     assert os.environ["HOME"] == str(sandbox.home) == os.environ["USERPROFILE"]
     token_dir = tmp_path / "console-token"
-    token_dir.mkdir(mode=0o700, exist_ok=True)   # web_client 先建了同一目录时不报 FileExistsError
     token_file = token_dir / "adapter.token"
+    if token_file.exists():
+        pytest.fail("令牌文件 %s 已存在：同一用例不要同时用 adapter 与 hub_test_client（含 web_client），"
+                    "两者共用这个文件，会互相覆盖令牌" % token_file, pytrace=False)
+    token_dir.mkdir(mode=0o700, exist_ok=True)
     token_file.write_text(ADAPTER_TOKEN, encoding="utf-8")
     token_file.chmod(0o600)
     monkeypatch.setenv("DSH_CONSOLE_TOKEN_FILE", str(token_file))
@@ -490,13 +495,18 @@ def _real_home():
     """真实家目录：按用户数据库取，不看 HOME（隔离夹具早把 HOME 换了，导入期的 ~ 也可能已被换过）。
 
     Windows 没有 pwd：退到 HOMEDRIVE + HOMEPATH（隔离夹具只换 HOME 与 USERPROFILE）；也取不到就回 None。
+    当前 uid 在用户数据库里没有条目（getpwuid 抛 KeyError，常见于容器里随手指定的 uid）时，
+    同样当作取不到真实家目录，回 None。
     """
     try:
         import pwd
     except ImportError:
         drive, rest = os.environ.get("HOMEDRIVE"), os.environ.get("HOMEPATH")
         return Path(drive + rest) if drive and rest else None
-    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    try:
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        return None
 
 
 def _under(path, root):
@@ -531,7 +541,10 @@ def hub_test_client(tmp_dir, monkeypatch, client_class=None, token=RANDOM_TOKEN)
     """17990 适配服务（`create_app()`）的测试客户端，供页面名单 `/hub/...` 的用例当宿主。
 
     - 令牌文件写在 ``<tmp_dir>/console-token/adapter.token``（0600），经 DSH_CONSOLE_TOKEN_FILE 指过去；
-      与 `adapter` 夹具是同一个文件，两者不要在同一用例里同时用（后写的令牌会顶掉先写的）；
+      与 `adapter` 夹具是同一个文件，同一用例不要同时用 adapter 与 hub_test_client（会互相覆盖令牌）。
+      先有 hub_test_client 再要 adapter 时，adapter 见文件已存在会立刻失败；反过来（先 adapter 后
+      hub_test_client）这里拦不住，会重写令牌，所以仍要靠用例自己不混用。本函数自己在同一用例里
+      可以调多次（各夹具的工厂这样用），每次重写这个文件；
     - token 缺省时随机生成；给字符串就用它；给 None 时令牌文件照样写一个随机令牌，但客户端不带
       Authorization（给"没带令牌回 401"的用例用）。文件里的令牌挂在客户端的 ``.token`` 上；
     - 返回的客户端（及同一应用再开的客户端）每个请求默认带 ``Authorization: Bearer <token>``；用例自己给了 Authorization 头的，以自己给的为准；

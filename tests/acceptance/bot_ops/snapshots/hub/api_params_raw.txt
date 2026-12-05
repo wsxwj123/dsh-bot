@@ -1,0 +1,4 @@
+status: 200
+content-type: application/json
+
+{"text":"# \u5feb\u7167\u7528\u7684\u56fa\u5b9a\u5168\u5c40\u53c2\u6570\nuser_display_name: \u5feb\u7167\u7528\u6237\nmax_calls_per_5h: 40\nmoments:\n  enabled: true\njiwen:\n  rates:\n    connection_per_min: 0.001\n","sensitive_paths":[],"placeholder":"__KEEP_EXISTING__","version":"1600000000000000000-157"}

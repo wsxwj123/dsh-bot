@@ -56,6 +56,11 @@ JOB_URL = "/hub/api/bots/restart/%s"
 ENABLED_URL = "/hub/api/bots/%s/enabled" % BOT
 #: 假 Telegram 认这个令牌时，测令牌接口回的状态码（17990 上实测）
 TEST_TOKEN_STATUS = 200
+#: 保存供应商时转给网关的路径、假网关的应答、17990 回的状态码（17990 上实测）
+GW_SAVE = "/v1/provider/save"
+SAVE_REPLY = {"ok": True, "kind": "created", "name": "fake-vendor-new", "count": 0, "reason": None,
+              "text": "已添加供应商「fake-vendor-new」。", "epoch_changed": False}
+SAVE_STATUS = 200
 #: 有一只 bot 时 GET /hub/api/bots 响应体的顶层键（17990 上实测）
 BOTS_LIST_KEYS = ["bots", "disabled", "overrides", "restart_available", "restart_reason", "sources"]
 
@@ -388,7 +393,16 @@ def test_请求头里的令牌和请求体里的令牌密钥_都不进日志和�
         TEST_TOKEN_STATUS, got.status_code, _short(got.get_data(as_text=True)))
     assert telegram.hits == [("GET", "/bot%s/getMe" % body_tg)], "前提：应向假 Telegram 问一次 getMe，实际 %r" % (
         telegram.hits,)
-    _hub(adapter, "POST", "/hub/api/dsh-model/provider/save", {"name": "fake-vendor-new", "key": body_key})
+    gw.on("POST", GW_SAVE, 200, SAVE_REPLY)
+    save_body = {"name": "fake-vendor-new", "api": "openai-completions",
+                 "baseURL": "https://api.example.com/v1", "key": body_key, "mode": "create"}
+    saved = _hub(adapter, "POST", "/hub/api/dsh-model/provider/save", save_body)
+    # 前提：保存请求过了校验、真的带着密钥转给了假网关，否则下面"密钥不进日志"会空过
+    assert saved.status_code == SAVE_STATUS, "前提：保存应为 %d，实际 %d：%s" % (
+        SAVE_STATUS, saved.status_code, _short(saved.get_data(as_text=True)))
+    forwarded = [q["json"] for q in gw.requests if (q["method"], q["path"]) == ("POST", GW_SAVE)]
+    assert forwarded == [save_body], "前提：假网关应恰好收到这一次保存请求（含密钥），实际 %r" % (
+        [(q["method"], q["path"]) for q in gw.requests],)
     _hub(adapter, "POST", "/hub/api/bots/test_token", {"telegram_token": body_tg}, auth=WRONG_HEADER)
     out, err = capfd.readouterr()
     logs = caplog.text + out + err

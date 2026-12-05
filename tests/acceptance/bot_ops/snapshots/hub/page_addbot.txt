@@ -1,0 +1,308 @@
+status: 200
+content-type: text/html; charset=utf-8
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>添加 bot · 管理台</title>
+</head>
+<body>
+
+<style>
+:root{--bg:#ededed;--card:#fff;--ink:#181818;--ink-soft:#555;--ink-faint:#888;
+  --hairline:rgba(0,0,0,.06);--hairline-strong:rgba(0,0,0,.12);--soft-bg:#f7f7f7;
+  --link:#576b95;--wxgreen:#07c160;--danger:#fa5151;
+  --font-body:'Noto Sans SC',-apple-system,system-ui,sans-serif;
+  --font-mono:ui-monospace,'JetBrains Mono',monospace;}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--ink:#f0f0f0;--ink-soft:#c0c0c0;
+  --ink-faint:#8a8a8a;--hairline:rgba(255,255,255,.08);--hairline-strong:rgba(255,255,255,.16);
+  --soft-bg:#2c2c2e;--link:#7d8db5;}}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+/* 上一条把所有元素的外边距清成了零，弹窗自带的居中也跟着没了（贴在左上角），单独还给它 */
+dialog{margin:auto;}
+/* 显隐用的类放在公共样式里：页面一开始绘制它就生效，藏着的面板不会先闪一下 */
+.hidden{display:none !important;}
+body{font-family:var(--font-body);background:var(--bg);color:var(--ink);line-height:1.6;
+  font-size:15px;min-height:100vh;}
+a{color:var(--link);text-decoration:none;}
+.wrap{max-width:760px;margin:0 auto;padding:16px 14px 48px;}
+h1{font-size:19px;font-weight:600;}
+.sub{color:var(--ink-faint);font-size:13px;margin-bottom:16px;}
+.hubnav{background:var(--card);border-bottom:1px solid var(--hairline);position:sticky;top:0;z-index:5;}
+.hubnav-inner{max-width:760px;margin:0 auto;padding:9px 14px;display:flex;gap:8px;
+  flex-wrap:wrap;align-items:center;}
+.chip{font-size:13px;padding:4px 11px;border-radius:14px;background:var(--soft-bg);color:var(--ink-soft);}
+.chip.on{background:var(--wxgreen);color:#fff;}
+.chip.warn{background:rgba(250,81,81,.14);color:var(--danger);font-weight:600;}
+.card{background:var(--card);border:1px solid var(--hairline);border-radius:12px;
+  padding:16px;margin-bottom:14px;}
+.card h2{font-size:15px;font-weight:600;margin-bottom:8px;}
+.muted{color:var(--ink-faint);font-size:12.5px;}
+label{display:block;font-size:13px;color:var(--ink-soft);margin:12px 0 5px;}
+input,select{width:100%;padding:9px 11px;font-size:14px;font-family:var(--font-body);
+  color:var(--ink);background:transparent;border:1px solid var(--hairline-strong);border-radius:8px;}
+.btn{border:none;border-radius:8px;padding:9px 14px;font-size:14px;font-family:var(--font-body);
+  cursor:pointer;background:var(--wxgreen);color:#fff;}
+.btn.ghost{background:var(--soft-bg);color:var(--ink-soft);}
+.btn.danger{background:var(--danger);color:#fff;}
+.btn.mini{padding:4px 9px;font-size:12.5px;}
+.btn:hover{opacity:.85;}
+.btn:disabled{opacity:.45;cursor:not-allowed;}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+table{width:100%;border-collapse:collapse;font-size:13.5px;}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--hairline);vertical-align:middle;}
+th{color:var(--ink-faint);font-weight:500;font-size:12.5px;}
+.mono{font-family:var(--font-mono);font-size:12.5px;}
+.pill{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;
+  background:var(--soft-bg);color:var(--ink-soft);}
+.pill.on{background:rgba(7,193,96,.15);color:var(--wxgreen);}
+.pill.off{background:rgba(250,81,81,.14);color:var(--danger);}
+.empty{color:var(--ink-faint);font-size:13px;padding:12px 0;}
+.navgroup{font-size:12px;color:var(--ink-faint);padding:0 2px;}
+</style>
+
+<!-- console-nav -->
+<script>
+// 三页共用的 fetch 包装。两件事：
+// 1) 401 + Hub-Gate:1 → 跳登录（§1.4 的判别位，不带该头的 401 是业务鉴权失败，不跳）；
+// 2) 501 not_implemented → 标记 todo，页面渲染「未实现」态（M1 空壳期的施工态）。
+async function hubApi(path, opts) {
+  const o = Object.assign({headers: {'Content-Type': 'application/json'}}, opts || {});
+  let r, body = null;
+  try { r = await fetch(path, o); } catch (e) { return {status: 0, body: {}, todo: false}; }
+  try { body = await r.json(); } catch (e) {}
+  if (r.status === 401 && r.headers.get('Hub-Gate') === '1') { location.href = '/login'; }
+  return {status: r.status, body: body || {},
+          todo: r.status === 501 && !!body && body.error === 'not_implemented'};
+}
+function hubSay(el, text) { if (el) el.textContent = text; }
+</script>
+<div class="wrap">
+  <h1>添加 bot</h1>
+  <div class="sub">填完点创建：配置与频道目录建在新系统这边，装好开机自启并把它拉起来；建完就能在 bot 状态页看到。</div>
+
+  
+  <div class="card">
+    <h2>基本信息</h2>
+    <label for="bot_id">bot id（小写字母开头，2-32 位小写字母/数字/下划线）</label>
+    <input id="bot_id" placeholder="xiaoyu" autocomplete="off" spellcheck="false">
+    <label for="display_name">显示名</label>
+    <input id="display_name" placeholder="小雨" autocomplete="off">
+    <label for="dispatcher_port">本机端口（这只 bot 的网关用，只在本机监听）</label>
+    <input id="dispatcher_port" inputmode="numeric" placeholder="1024-65535，每只 bot 各不相同">
+    <div class="muted" style="margin-top:6px">管理台和定时任务靠这个端口找到这只 bot。挑一个没被别的 bot 或本机其它程序占用的，撞了创建时会提示。</div>
+    <label for="chat_id">你的 Telegram chat id</label>
+    <input id="chat_id" inputmode="numeric" placeholder="123456789">
+  </div>
+
+  <div class="card">
+    <h2>Telegram</h2>
+    <label for="telegram_token">Telegram token（只写进这只 bot 自己频道目录里的 .env，配置文件里不留）</label>
+    <div class="row">
+      <input id="telegram_token" type="password" style="flex:1" autocomplete="off"
+             spellcheck="false" placeholder="123456789:AA...">
+      <button class="btn ghost mini" type="button" id="test">测试 token</button>
+    </div>
+    <div class="muted" id="test-msg" style="margin-top:6px"></div>
+  </div>
+
+  
+  <details class="card" id="voice-box">
+    <summary>语音（可选）</summary>
+    <label for="fish_voice_id">音色 id</label>
+    <input id="fish_voice_id" autocomplete="off" spellcheck="false"
+           placeholder="字母、数字、下划线或连字符，最长 64；留空 = 不发语音">
+    <label for="fish_api_key">Fish Audio key</label>
+    <input id="fish_api_key" type="password" autocomplete="off" spellcheck="false"
+           placeholder="留空 = 不填；只写进 .env">
+    <div class="muted" style="margin-top:6px">两个都填了也不做在线校验，只看形状；key 不落任何全局位置。</div>
+  </details>
+
+  
+  <div class="card">
+    <h2>功能（可选）</h2>
+    <div class="muted" style="margin-bottom:8px">默认全不勾，只开文字聊天；建好后也能在功能块打开</div>
+    <label><input type="checkbox" class="feature" value="voice"> 发语音</label>
+    <label><input type="checkbox" class="feature" value="image"> 生图</label>
+    <label><input type="checkbox" class="feature" value="stickers"> 表情包</label>
+    <label><input type="checkbox" class="feature" value="moments"> 朋友圈</label>
+    <label><input type="checkbox" class="feature" value="proactive"> 主动找你聊</label>
+    <label><input type="checkbox" class="feature" value="life"> 生活作息</label>
+    <label><input type="checkbox" class="feature" value="relationship"> 关系进展</label>
+    <label><input type="checkbox" class="feature" value="groups"> 群聊</label>
+    <!-- 成人内容没有勾选框（用户 2026-10-27 定：和 claude 侧统一成八个，nsfw 内容写人设里）。
+         features 的 nsfw 键保留在契约里，只为老 bot 的既有配置向后兼容。 -->
+  </div>
+
+  
+  <div class="card" id="rel-box">
+    <h2>关系初始值</h2>
+    <div class="muted" style="margin-bottom:8px">三项都要填，0-100 的整数；精力不用填，固定 85。数值低就是刚认识。</div>
+    <label for="rel_affection">好感</label>
+    <input id="rel_affection" name="rel_affection" type="number" min="0" max="100" step="1"
+           inputmode="numeric" required placeholder="0-100">
+    <label for="rel_trust">信任</label>
+    <input id="rel_trust" name="rel_trust" type="number" min="0" max="100" step="1"
+           inputmode="numeric" required placeholder="0-100">
+    <label for="rel_desire">nsfw</label>
+    <input id="rel_desire" name="rel_desire" type="number" min="0" max="100" step="1"
+           inputmode="numeric" required placeholder="0-100">
+  </div>
+
+  <div class="card">
+    <h2>人设（二选一）</h2>
+    <label for="persona_mode">来源</label>
+    <select id="persona_mode">
+      <option value="text">粘贴人设正文</option>
+      <option value="template">照抄已有模板</option>
+    </select>
+    <div id="tmpl-box" style="display:none">
+      <label for="persona_template">模板</label>
+      <select id="persona_template"><option value="">读取中…</option></select>
+    </div>
+    <div id="text-box">
+      <label for="persona_text">人设正文（最多 65536 个字）</label>
+      <textarea id="persona_text" rows="8"
+        style="width:100%;padding:9px 11px;font-size:14px;font-family:var(--font-body);
+               color:var(--ink);background:transparent;border:1px solid var(--hairline-strong);
+               border-radius:8px"></textarea>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <h2 style="margin:0">创建</h2>
+      <button class="btn" type="button" id="create">创建</button>
+    </div>
+    <div class="muted" id="create-msg" style="margin-top:6px"></div>
+    <table id="steps" style="display:none">
+      <thead><tr><th>步骤</th><th>状态</th><th>说明</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="muted" id="hint" style="margin-top:8px"></div>
+  </div>
+</div>
+<script>
+// 结果区一律 textContent 渲染（§4.1 R2-3）：description / detail 是**上游可控字符串**，
+// 用 innerHTML 就是一条"配了个恶意 base → XSS"的路径。整页没有一处 innerHTML。
+const $ = (id) => document.getElementById(id);
+const STAGE = {
+  malformed: 'token 格式不对（应形如 123456789:AA…）', blocked_base: '接口地址是明文 http 且非回环，已拒绝发送',
+  invalid_token: 'token 无效或已被撤销', rejected: 'Telegram 拒绝了这次请求',
+  upstream: 'Telegram 服务端出错', network: '连不上 Telegram（代理/网络）',
+  timeout: '10 秒没等到响应', bad_response: '响应不是预期的 Telegram 格式',
+};
+function stageText(b) {
+  let s = STAGE[b.stage] || ('失败：' + (b.stage || '未知'));
+  if (b.error_code) s += '（' + b.error_code + '）';
+  if (b.description) s += ' ' + b.description;
+  if (b.detail) s += ' ' + b.detail;
+  return s;
+}
+async function loadTemplates() {
+  const r = await hubApi('/hub/api/bots/templates');
+  const sel = $('persona_template');
+  sel.textContent = '';
+  ((r.body && r.body.templates) || []).forEach((t) => {
+    const o = document.createElement('option');
+    o.value = t.id; o.textContent = t.display_name + '（' + t.id + '）';
+    sel.appendChild(o);
+  });
+  if (!sel.firstChild) { const o = document.createElement('option');
+    o.value = ''; o.textContent = '（没有可用模板）'; sel.appendChild(o); }
+}
+$('persona_mode').addEventListener('change', () => {
+  const tmpl = $('persona_mode').value === 'template';
+  $('tmpl-box').style.display = tmpl ? '' : 'none';
+  $('text-box').style.display = tmpl ? 'none' : '';
+});
+$('test').addEventListener('click', async () => {
+  hubSay($('test-msg'), '测试中…');
+  const r = await hubApi('/hub/api/bots/test_token', {method: 'POST',
+    body: JSON.stringify({telegram_token: $('telegram_token').value})});
+  const b = r.body || {};
+  if (r.status !== 200) { hubSay($('test-msg'), '请求没发出去：' + (b.detail || r.status)); return; }
+  hubSay($('test-msg'), b.ok ? ('通了：@' + b.username + '　' + (b.token_masked || ''))
+                             : stageText(b));
+});
+function num(v) { return /^-?\d+$/.test((v || '').trim()) ? parseInt(v, 10) : v.trim(); }
+// 关系初始值三个框：[输入框 id, 请求体里的键, 提示里的名字]
+const REL_FIELDS = [['rel_affection', 'affection', '好感'], ['rel_trust', 'trust', '信任'], ['rel_desire', 'desire', 'nsfw']];
+// 逐个检查：留空、不是 0-100 的整数都拦下（浏览器里 type=number 输入 abc 读出来是空串，3.5 读出来是 "3.5"）
+function relValues() {
+  const picked = {};
+  for (const [inputId, statKey, label] of REL_FIELDS) {
+    const raw = ($(inputId).value || '').trim();
+    if (!/^\d{1,3}$/.test(raw) || Number(raw) > 100) return {badInput: $(inputId), message: '关系初始值的「' + label + '」要填 0-100 的整数'};
+    picked[statKey] = Number(raw);
+  }
+  return {stats: picked};
+}
+function payload(relStats) {
+  const body = {bot_id: $('bot_id').value.trim(), display_name: $('display_name').value.trim(),
+                telegram_token: $('telegram_token').value,
+                dispatcher_port: num($('dispatcher_port').value), chat_id: num($('chat_id').value)};
+  if ($('persona_mode').value === 'template') body.persona_template = $('persona_template').value;
+  else body.persona_text = $('persona_text').value;
+  // §6b 两个可选字段：留空（trim 后是空）就不带这个键，与"键缺失"完全等价
+  const voice = $('fish_voice_id').value.trim();
+  if (voice) body.fish_voice_id = voice;
+  const fishKey = $('fish_api_key').value;
+  if (fishKey.trim()) body.fish_api_key = fishKey;
+  // 功能开关（约定 5.18.1）：勾了才带 features；一个都没勾就不带，等于九个全关
+  const features = Array.from(document.querySelectorAll('input.feature:checked')).map((el) => el.value);
+  if (features.length) body.features = features;
+  body.relationship = relStats;          // 三个 JSON 整数，relValues() 已校验过
+  return body;
+}
+// 步骤表：后端给的是英文内部名（INTERFACE §13d），显示时换成中文；对照表里没有的原样显示。
+const STEP_NAME = {validate: '校验填写内容', getme: '向 Telegram 核对 token', files: '写配置与频道目录',
+                   register: '装开机自启并启动', restart: '等它启动完成'};
+const STEP_STATE = {done: '完成', failed: '失败', skipped: '跳过'};
+function renderSteps(steps) {
+  // 只认对照表自己的键：直接下标取的话 constructor 之类的名字会取到原型上的东西
+  const shown = (table, key) => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : key);
+  const tb = $('steps').querySelector('tbody');
+  tb.textContent = '';
+  (steps || []).forEach((s) => {
+    const tr = document.createElement('tr');
+    [shown(STEP_NAME, s.name), shown(STEP_STATE, s.state), s.detail || ''].forEach((cell, i) => {
+      const td = document.createElement('td');
+      if (i === 1) { const p = document.createElement('span');
+        p.className = 'pill ' + (s.state === 'done' ? 'on' : 'off');
+        p.textContent = cell; td.appendChild(p); } else { td.textContent = cell; }
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  });
+  $('steps').style.display = (steps && steps.length) ? '' : 'none';
+}
+$('create').addEventListener('click', async () => {
+  // 第一步先查关系初始值：不合格就不发请求、不禁用按钮，把光标放回那个框
+  const rel = relValues();
+  if (rel.badInput) { hubSay($('create-msg'), rel.message); rel.badInput.focus(); return; }
+  $('create').disabled = true;
+  hubSay($('create-msg'), '创建中…（要等它启动完成，最多半分钟）');
+  hubSay($('hint'), '');
+  const r = await hubApi('/hub/api/bots', {method: 'POST', body: JSON.stringify(payload(rel.stats))});
+  const b = r.body || {};
+  $('create').disabled = false;
+  renderSteps(b.steps);
+  if (r.status === 201) {
+    hubSay($('create-msg'), '创建成功：' + b.bot_id + '（@' + b.username + '）\n\n⚠️ 还有一件事：这只 bot 的生活设定里 persona_summary 是空的——那是一句话人设简介，情绪裁判靠它判断好感度怎么涨跌。建议现在去「生活设定」页补一句，比如「38岁成熟人妻，黏人但骄傲」。');
+    hubSay($('hint'), '它已经在跑了，去「bot 状态」页就能看到。');
+  } else if (r.status === 207) {
+    hubSay($('create-msg'), '文件都建好了，但有步骤没走完 —— 按下面的命令自己补一下');
+    hubSay($('hint'), b.manual_hint || '');
+  } else if (r.status === 200 && b.ok === false) {
+    hubSay($('create-msg'), stageText(b));   // getMe 的业务失败：没落盘，改完再试
+  } else {
+    hubSay($('create-msg'), '失败（' + r.status + '）：' + (b.detail || b.error || ''));
+  }
+});
+loadTemplates();
+</script>
+</body>
+</html>

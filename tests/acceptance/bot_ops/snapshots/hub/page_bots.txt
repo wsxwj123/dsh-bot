@@ -1,0 +1,493 @@
+status: 200
+content-type: text/html; charset=utf-8
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>bot 状态 · 管理台</title>
+</head>
+<body>
+
+<style>
+:root{--bg:#ededed;--card:#fff;--ink:#181818;--ink-soft:#555;--ink-faint:#888;
+  --hairline:rgba(0,0,0,.06);--hairline-strong:rgba(0,0,0,.12);--soft-bg:#f7f7f7;
+  --link:#576b95;--wxgreen:#07c160;--danger:#fa5151;
+  --font-body:'Noto Sans SC',-apple-system,system-ui,sans-serif;
+  --font-mono:ui-monospace,'JetBrains Mono',monospace;}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--ink:#f0f0f0;--ink-soft:#c0c0c0;
+  --ink-faint:#8a8a8a;--hairline:rgba(255,255,255,.08);--hairline-strong:rgba(255,255,255,.16);
+  --soft-bg:#2c2c2e;--link:#7d8db5;}}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+/* 上一条把所有元素的外边距清成了零，弹窗自带的居中也跟着没了（贴在左上角），单独还给它 */
+dialog{margin:auto;}
+/* 显隐用的类放在公共样式里：页面一开始绘制它就生效，藏着的面板不会先闪一下 */
+.hidden{display:none !important;}
+body{font-family:var(--font-body);background:var(--bg);color:var(--ink);line-height:1.6;
+  font-size:15px;min-height:100vh;}
+a{color:var(--link);text-decoration:none;}
+.wrap{max-width:760px;margin:0 auto;padding:16px 14px 48px;}
+h1{font-size:19px;font-weight:600;}
+.sub{color:var(--ink-faint);font-size:13px;margin-bottom:16px;}
+.hubnav{background:var(--card);border-bottom:1px solid var(--hairline);position:sticky;top:0;z-index:5;}
+.hubnav-inner{max-width:760px;margin:0 auto;padding:9px 14px;display:flex;gap:8px;
+  flex-wrap:wrap;align-items:center;}
+.chip{font-size:13px;padding:4px 11px;border-radius:14px;background:var(--soft-bg);color:var(--ink-soft);}
+.chip.on{background:var(--wxgreen);color:#fff;}
+.chip.warn{background:rgba(250,81,81,.14);color:var(--danger);font-weight:600;}
+.card{background:var(--card);border:1px solid var(--hairline);border-radius:12px;
+  padding:16px;margin-bottom:14px;}
+.card h2{font-size:15px;font-weight:600;margin-bottom:8px;}
+.muted{color:var(--ink-faint);font-size:12.5px;}
+label{display:block;font-size:13px;color:var(--ink-soft);margin:12px 0 5px;}
+input,select{width:100%;padding:9px 11px;font-size:14px;font-family:var(--font-body);
+  color:var(--ink);background:transparent;border:1px solid var(--hairline-strong);border-radius:8px;}
+.btn{border:none;border-radius:8px;padding:9px 14px;font-size:14px;font-family:var(--font-body);
+  cursor:pointer;background:var(--wxgreen);color:#fff;}
+.btn.ghost{background:var(--soft-bg);color:var(--ink-soft);}
+.btn.danger{background:var(--danger);color:#fff;}
+.btn.mini{padding:4px 9px;font-size:12.5px;}
+.btn:hover{opacity:.85;}
+.btn:disabled{opacity:.45;cursor:not-allowed;}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+table{width:100%;border-collapse:collapse;font-size:13.5px;}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--hairline);vertical-align:middle;}
+th{color:var(--ink-faint);font-weight:500;font-size:12.5px;}
+.mono{font-family:var(--font-mono);font-size:12.5px;}
+.pill{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;
+  background:var(--soft-bg);color:var(--ink-soft);}
+.pill.on{background:rgba(7,193,96,.15);color:var(--wxgreen);}
+.pill.off{background:rgba(250,81,81,.14);color:var(--danger);}
+.empty{color:var(--ink-faint);font-size:13px;padding:12px 0;}
+.navgroup{font-size:12px;color:var(--ink-faint);padding:0 2px;}
+</style>
+
+<!-- console-nav -->
+<script>
+// 三页共用的 fetch 包装。两件事：
+// 1) 401 + Hub-Gate:1 → 跳登录（§1.4 的判别位，不带该头的 401 是业务鉴权失败，不跳）；
+// 2) 501 not_implemented → 标记 todo，页面渲染「未实现」态（M1 空壳期的施工态）。
+async function hubApi(path, opts) {
+  const o = Object.assign({headers: {'Content-Type': 'application/json'}}, opts || {});
+  let r, body = null;
+  try { r = await fetch(path, o); } catch (e) { return {status: 0, body: {}, todo: false}; }
+  try { body = await r.json(); } catch (e) {}
+  if (r.status === 401 && r.headers.get('Hub-Gate') === '1') { location.href = '/login'; }
+  return {status: r.status, body: body || {},
+          todo: r.status === 501 && !!body && body.error === 'not_implemented'};
+}
+function hubSay(el, text) { if (el) el.textContent = text; }
+</script>
+<div class="wrap">
+  <h1>bot 状态</h1>
+  <div class="sub">新系统 bot 的开关、重启与内容编辑。</div>
+  
+  <details class="card">
+    <summary>这一页管什么</summary>
+    <div class="muted">这一页只管新系统的 bot。跑在旧系统的那些不在这里出现，
+      开关与重启都在旧管理台和桌面脚本里做。「开关」是配置里停没停用，
+      dispatcher 那盏灯是进程此刻在不在，phase 是它托管的 worker，三层分开看。
+      新系统里停用的 bot 仍留在表里（灰一档）。
+      点「启用」会把配置改回来，并只把这一只拉起来；点「停止」只停这一只。</div>
+  </details>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <h2 style="margin:0">在线情况</h2>
+      <div class="row">
+        <button class="btn ghost mini" type="button" id="refresh">刷新</button>
+        <button class="btn" type="button" id="restart-all">重启全部 bot</button>
+      </div>
+    </div>
+    <div class="muted" id="restart-msg" style="margin-top:6px"></div>
+    <div class="muted" id="source-note" style="display:none;margin-top:6px"></div>
+    <table style="margin-top:8px">
+      <thead>
+        <tr><th>bot</th><th>来源</th><th>开关</th><th>dispatcher</th><th>worker phase</th>
+            <th>排队</th><th>在飞</th><th></th></tr>
+      </thead>
+      <tbody id="bot-rows"></tbody>
+    </table>
+    <div class="empty" id="bot-empty">读取中…</div>
+  </div>
+</div>
+<script>
+// M1 空壳期：/hub/api/bots* 回 501 not_implemented，页面渲染「未实现」态。
+// M7 接第 4 段时把 render 换成真渲染即可，DOM 结构与 id 不用动。
+const TODO_TEXT = '这块还没接上（后端返回 not_implemented）';
+const $ = (id) => document.getElementById(id);
+const STATE_TEXT = {online: '在线', starting: '启动中', offline: '离线', unknown: '未知'};
+
+function cell(v) {
+  const td = document.createElement('td');
+  td.textContent = (v === null || v === undefined || v === '') ? '—' : String(v);
+  return td;
+}
+
+// 已停用的 bot 仍留在表里（灰一档）—— 从列表里消失就等于停了以后再也点不回来。
+function pill(cls, text) {
+  const td = document.createElement('td');
+  const span = document.createElement('span');
+  span.className = 'pill ' + cls;
+  span.textContent = text;
+  td.appendChild(span);
+  return td;
+}
+
+// 来源列：这一页只管新系统的 bot，来源恒是「新系统」；同名时旧那份被压住，
+// 行上标出来（shadowed）别静默。数据在响应顶层的 sources（{id: {source, shadowed}}），
+// 行本身（§6.1 字段集）不动。
+const SOURCE_TEXT = {legacy: '旧系统', dsh: '新系统'};
+function sourceCell(info) {
+  const td = document.createElement('td');
+  const name = info && SOURCE_TEXT[info.source];
+  if (!name) { td.textContent = '—'; return td; }
+  const span = document.createElement('span');
+  span.className = 'pill';
+  span.textContent = info.shadowed ? (name + '·覆盖旧配置') : name;
+  if (info.shadowed) {
+    span.title = '旧系统里也有同名的配置，面板与后续操作都以新系统这份为准';
+  }
+  td.appendChild(span);
+  return td;
+}
+
+function switchBtn(botId, enabled) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn mini ' + (enabled ? 'ghost' : '');
+  btn.textContent = enabled ? '停止' : '启用';
+  btn.addEventListener('click', () => setEnabled(botId, !enabled, btn));
+  return btn;
+}
+
+// 重启请求没被受理时说什么（INTERFACE §13a 第 5 条），行内重启与重启全部共用：
+// 响应里有 detail 就用它；409 restart_in_progress 不带 detail，给一句中文；其余报状态码。
+function refusedText(r) {
+  const b = r.body || {};
+  if (b.detail) return b.detail;
+  if (r.status === 409 && b.error === 'restart_in_progress') return '有别的重启任务正在跑，等它结束再试';
+  return '重启没有受理（' + r.status + '）';
+}
+
+// 行内重启（INTERFACE §4）：只服务"用户手点"这一种语义，停用中的 bot 会被 409 拒，
+// 所以这一格只给启用中的行渲染。
+async function restartOne(botId, btn) {
+  if (!confirm('重启 ' + botId + '？正在处理的对话会被打断。')) return;
+  btn.disabled = true;
+  const r = await hubApi('/hub/api/bots/' + encodeURIComponent(botId) + '/restart',
+                         {method: 'POST', body: '{}'});
+  const b = r.body || {};
+  if (r.status === 202 && b.job_id) {
+    hubSay($('restart-msg'), '正在重启 ' + botId + '…');
+    pollJob(b.job_id, 'one');
+    return;
+  }
+  btn.disabled = false;
+  hubSay($('restart-msg'), refusedText(r));
+}
+
+// 操作区：编辑（仅新系统来源的行，弹窗见 _edit_bot.html）+ 重启（仅启用行）+ 停止/启用。
+// 停用的行都有一个「再停一次」，不看 state（§13a 第 7 条）：这一行的开关已经变成「启用」，
+// 再点是反方向；同步被别的任务挡住或失败之后，得有一个只动这一只、同方向再交一次的入口。
+// 启动项文件还装着而进程此刻没在跑的行（显示已停用、离线）也要有入口把它停干净，不然它
+// 一恢复或下次登录就会跑起来。对已经停干净的行再点没有副作用，停用同步是幂等的。
+// 它走的就是「停止」那条路，确认框与之后的显示都一样。
+function actsCell(b, enabled, source) {
+  const td = document.createElement('td');
+  const box = document.createElement('div');
+  box.className = 'row';
+  if (source === 'dsh') {
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'btn mini ghost';
+    edit.textContent = '编辑';
+    edit.addEventListener('click', () => openEdit(b.id, edit));
+    box.appendChild(edit);
+  }
+  if (enabled) {
+    const rs = document.createElement('button');
+    rs.type = 'button';
+    rs.className = 'btn mini ghost';
+    rs.textContent = '重启';
+    rs.addEventListener('click', () => restartOne(b.id, rs));
+    box.appendChild(rs);
+  } else {
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'btn mini ghost';
+    again.textContent = '再停一次';
+    again.addEventListener('click', () => setEnabled(b.id, false, again));
+    box.appendChild(again);
+  }
+  box.appendChild(switchBtn(b.id, enabled));
+  td.appendChild(box);
+  return td;
+}
+
+async function loadBots() {
+  const r = await hubApi('/hub/api/bots');
+  const rows = $('bot-rows'), empty = $('bot-empty');
+  rows.innerHTML = '';
+  if (r.todo) { hubSay(empty, TODO_TEXT); $('restart-all').disabled = true; return; }
+  if (r.status !== 200) {
+    hubSay(empty, (r.body && r.body.error) || ('HTTP ' + r.status));
+    return;
+  }
+  $('restart-all').disabled = !r.body.restart_available;
+  const off = new Set(r.body.disabled || []);
+  const src = r.body.sources || {};
+  const over = r.body.overrides || [];
+  const note = $('source-note');
+  note.style.display = over.length ? '' : 'none';
+  hubSay(note, over.length
+    ? ('这些 bot 新旧两边都有配置文件，以「新系统」那份为准（旧配置被压住，不再生效）：'
+       + over.join('、'))
+    : '');
+  for (const b of (r.body.bots || [])) {
+    const enabled = !off.has(b.id);
+    const tr = document.createElement('tr');
+    if (!enabled) { tr.style.opacity = '.5'; }
+    tr.appendChild(cell(b.display_name || b.id));
+    tr.appendChild(sourceCell(src[b.id]));
+    tr.appendChild(pill(enabled ? 'on' : 'off', enabled ? '启用中' : '已停用'));
+    const cls = b.state === 'online' ? 'on' : (b.state === 'offline' ? 'off' : '');
+    tr.appendChild(pill(cls, STATE_TEXT[b.state] || b.state));
+    tr.appendChild(cell(b.phase));
+    tr.appendChild(cell(b.queue_depth));
+    tr.appendChild(cell(b.in_flight));
+    tr.appendChild(actsCell(b, enabled, (src[b.id] || {}).source));
+    rows.appendChild(tr);
+  }
+  hubSay(empty, (r.body.bots || []).length ? '' : '一个 bot 都还没有');
+}
+
+// 开关只动这一只（INTERFACE §13a）。后端写完配置就自己起一个只同步这一只的任务
+// （启用则拉起，停用则停下），页面不再另发重启全部 —— 那会把别的 bot 一起打断，
+// 还会撞上后端自己起的那个任务。这里只做三件事：确认、发请求、把响应里的 sync
+// 交给 showSync 显示。确认框只说这一只的代价。
+async function setEnabled(botId, enabled, btn) {
+  const what = enabled ? '启用' : '停止';
+  const ask = enabled
+    ? ('启用 ' + botId + '？只启动这一只，别的 bot 不受影响。')
+    : ('停止 ' + botId + '？只停这一只，别的 bot 不受影响；它正在处理的对话会被打断。');
+  if (!confirm(ask)) { return; }
+  btn.disabled = true;
+  const r = await hubApi('/hub/api/bots/' + encodeURIComponent(botId) + '/enabled',
+                         {method: 'POST', body: JSON.stringify({enabled: enabled})});
+  btn.disabled = false;
+  if (r.status !== 200) {
+    hubSay($('restart-msg'), what + '失败：' + ((r.body && (r.body.detail || r.body.error))
+                                                || ('HTTP ' + r.status)));
+    return;
+  }
+  loadBots();
+  showSync(botId, enabled, r.body && r.body.sync);
+}
+
+// 开关成功后的唯一显示入口（INTERFACE §13a）：按 sync.state 分三路，各说各的。
+// 只有 started 那一路接着轮询那一个任务；busy 与 skipped 不再发任何请求。
+// busy 按方向各指一个只动这一只的入口：启用方向是这一行本来就有的「重启」，
+// 停用方向是 actsCell 给停用的行渲染的「再停一次」。
+function showSync(botId, enabled, sync) {
+  const head = botId + ' 的配置已改成' + (enabled ? '启用' : '停用');
+  const state = sync && sync.state;
+  if (state === 'started' && sync.job_id) {
+    hubSay($('restart-msg'), head + '，正在同步这一只…');
+    pollJob(sync.job_id, 'sync', botId);
+  } else if (state === 'busy') {
+    hubSay($('restart-msg'), enabled
+      ? (head + '，但这一只还没拉起来：有别的重启任务正在跑。等它结束后刷新，在这一行点「重启」。')
+      : (head + '，但这一只还没停下来：有别的重启任务正在跑。等它结束后刷新，在这一行点「再停一次」。'));
+  } else if (state === 'skipped') {
+    hubSay($('restart-msg'), head + '，但没有自动同步：这台机器不是 macOS，'
+                             + '管理台没法替你启停它，请手动处理。');
+  } else {
+    // 响应里没有 sync，或是页面不认识的状态：给一句兜底，别让用户点完什么都看不到
+    hubSay($('restart-msg'), head + '，同步结果未知，请刷新看状态。');
+  }
+}
+
+// §6.2 是异步的：POST 拿 job_id，再轮询 GET .../restart/<job_id> 看四态。
+// kind 由调用方给，决定用哪一套说法、终态冒号后面接 tail 的哪一行（INTERFACE §13a 第 3、5 条）：
+//   'sync' 开关同步（一只，botId 是那只的 id）、'one' 行内重启（一只）、'all' 重启全部。
+const JOB_WORDS = {
+  sync: {done: '同步完成', failed: '同步失败', timeout: '同步超时'},
+  restart: {done: '重启完成', failed: '重启失败', timeout: '重启超时'},
+};
+async function pollJob(jobId, kind, botId) {
+  const r = await hubApi('/hub/api/bots/restart/' + encodeURIComponent(jobId));
+  if (r.status !== 200) { hubSay($('restart-msg'), '任务状态读不到了'); return; }
+  const s = r.body.state;
+  const sync = kind === 'sync';
+  if (s === 'running') {
+    hubSay($('restart-msg'), sync ? ('正在同步 ' + botId + '…') : '重启中…');
+    setTimeout(() => pollJob(jobId, kind, botId), 2000);
+    return;
+  }
+  // 状态集只有四种。真遇到不认识的终态：同步沿用原来那句兜底；重启没有对应的说法，按读不到算
+  const word = (sync ? JOB_WORDS.sync : JOB_WORDS.restart)[s]
+               || (sync ? ('同步结束（' + s + '）') : '');
+  const lines = String(r.body.tail || '').split('\n').map((ln) => ln.trim()).filter(Boolean);
+  let line = lines[lines.length - 1];             // 一只的任务：末行就是这一只的结果
+  if (kind === 'all') {
+    // 重启全部不取末行：末行只是最后一只的结果，前面有一只失败时会拼出「失败：某只已重启」。
+    // 完成时接首行的汇总；失败或超时时接第一条逐只的失败行。汇总行（重启 N 只：成功 a，失败 b）
+    // 自己也带这两个字，得跳过，不然冒号后面永远是汇总，看不出是哪一只、为什么。
+    line = s === 'done'
+      ? lines[0]
+      : (lines.find((ln) => ln.indexOf('失败') >= 0 && !/^重启 \d+ 只：/.test(ln)) || line);
+  }
+  hubSay($('restart-msg'), !word ? '任务状态读不到了' : (line ? (word + '：' + line) : word));
+  $('restart-all').disabled = false;
+  loadBots();
+}
+
+// 「重启全部 bot」按钮的入口：让新系统的每一只回到配置说的样子。
+// 范围只覆盖新系统的 bot：命令的配置根由管理台限定（见 bots_client._restart_env），
+// 旧系统的那些不归这一下管。
+async function startRestart() {
+  $('restart-all').disabled = true;
+  const r = await hubApi('/hub/api/bots/restart', {method: 'POST', body: '{}'});
+  if (r.todo) { hubSay($('restart-msg'), TODO_TEXT); return; }
+  if (r.status === 202 && r.body.job_id) { pollJob(r.body.job_id, 'all'); return; }
+  hubSay($('restart-msg'), refusedText(r));
+  $('restart-all').disabled = false;
+}
+
+$('restart-all').addEventListener('click', () => {
+  if (!confirm('重启新系统的全部 bot？正在处理的对话会被打断。')) return;
+  startRestart();
+});
+
+// 编辑弹窗（共享片段）保存成功后把那句提示交到这里：显示在本页的消息位，再重拉名单，
+// 好让名字跟着变
+function onBotEdited(text) { hubSay($('restart-msg'), text); loadBots(); }
+
+$('refresh').addEventListener('click', loadBots);
+loadBots();
+</script>
+
+
+<dialog id="editDialog">
+  <div class="card" style="margin:0;width:min(720px,92vw);max-height:88vh;overflow:auto">
+    <h2 style="margin:0 0 4px">编辑 bot</h2>
+    <div class="muted" id="edit-who"></div>
+    <label for="edit-name">显示名</label>
+    <input id="edit-name" autocomplete="off" spellcheck="false" placeholder="1-64 字，不含控制字符">
+    <label for="edit-persona">人设正文（最多 65536 个字）</label>
+    <textarea id="edit-persona" rows="16"
+      style="width:100%;min-height:320px;resize:vertical;padding:9px 11px;font-size:14px;
+             font-family:var(--font-body);color:var(--ink);background:transparent;
+             border:1px solid var(--hairline-strong);border-radius:8px"></textarea>
+    <div id="voice-box">
+      <label for="edit-voice">音色 id（留空 = 这只 bot 不发语音）</label>
+      <input id="edit-voice" autocomplete="off" spellcheck="false"
+             placeholder="字母、数字、下划线或连字符，最长 64">
+    </div>
+    <div class="muted" id="edit-msg" style="margin-top:8px"></div>
+    <div class="row" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn ghost" type="button" id="edit-cancel">取消</button>
+      <button class="btn" type="button" id="edit-save">保存</button>
+    </div>
+  </div>
+</dialog>
+<script>
+// 三格与请求体的键一一对应。原值与现值都经 editValues() 从输入框里读出来：输入框会把
+// 换行之类规整掉，拿接口给的原串去比的话，没动过的格子也会被当成改过而交上去。
+const EDIT_FIELDS = {display_name: 'edit-name', persona: 'edit-persona', fish_voice_id: 'edit-voice'};
+// {botId, btn, seq, orig}：btn 是打开弹窗的那枚行内按钮；orig 是读成功时三格的原值，
+// 没读成功就一直是 null（那就没有东西可比，不许存）
+let editCtx = null;
+// 每次打开加一。读取的响应回来先核对这个号：对不上就是别的那一次打开发出去的，整个丢掉
+let editSeq = 0;
+
+function editValues() {
+  const now = {};
+  for (const key of Object.keys(EDIT_FIELDS)) now[key] = $(EDIT_FIELDS[key]).value;
+  return now;
+}
+
+// 打开：三格清空、保存禁用、显示「读取中…」，GET 回来再填。保存按钮只在读成功之后才放开：
+// 读不出现在的内容就没有原值可比，这时候让人存，等于拿空着的格子去盖掉人设与音色。
+async function openEdit(botId, btn) {
+  const dlg = $('editDialog');
+  // 上一次打开没走 closeEdit 就被这一次顶掉了：把它那枚行内按钮还回去
+  if (editCtx && editCtx.btn && editCtx.btn !== btn) editCtx.btn.disabled = false;
+  const seq = ++editSeq;
+  editCtx = {botId: botId, btn: btn || null, seq: seq, orig: null};
+  if (btn) btn.disabled = true;
+  $('edit-save').disabled = true;
+  $('edit-who').textContent = botId;
+  $('edit-name').value = '';
+  $('edit-persona').value = '';
+  $('edit-voice').value = '';
+  $('edit-msg').textContent = '读取中…';
+  if (!dlg.open) dlg.showModal();
+  const r = await hubApi('/hub/api/bots/' + encodeURIComponent(botId) + '/edit');
+  // 响应要对得上号：弹窗已经关了，或者现在开着的不是发出这次读取的那一次打开，什么都不填
+  if (!dlg.open || !editCtx || editCtx.seq !== seq) return;
+  if (r.status !== 200) {
+    $('edit-msg').textContent = '读不出这只 bot 现在的内容，所以不能在这里改：'
+      + ((r.body && (r.body.detail || r.body.error)) || ('读取失败（' + r.status + '）'));
+    return;                                     // 保存保持禁用
+  }
+  const b = r.body || {};
+  $('edit-name').value = b.display_name || '';
+  $('edit-persona').value = b.persona || '';
+  $('edit-voice').value = b.fish_voice_id || '';
+  editCtx.orig = editValues();
+  $('edit-save').disabled = false;
+  $('edit-msg').textContent = '';
+}
+
+function closeEdit() {
+  const dlg = $('editDialog');
+  if (dlg.open) dlg.close();
+  if (editCtx && editCtx.btn) editCtx.btn.disabled = false;
+  editCtx = null;
+}
+
+// 只提交改过的键（后端是「给哪个键改哪个」）：三格现在的值与读成功时记下的原值比，
+// 不一样的才放进请求体，一个都没改就不发请求。以前每次三个键全交，读失败后填个名字
+// 点保存，空着的人设框就把人设写成了空文件。
+async function saveEdit() {
+  const ctx = editCtx;
+  if (!ctx || !ctx.orig) return;                // 按钮此时本来就是禁用的，这里再把一道关
+  const now = editValues();
+  const body = {};
+  for (const key of Object.keys(now)) {
+    if (now[key] !== ctx.orig[key]) body[key] = now[key];
+  }
+  if (!Object.keys(body).length) { $('edit-msg').textContent = '没有改动'; return; }
+  const btn = $('edit-save');
+  btn.disabled = true;
+  $('edit-msg').textContent = '保存中…';
+  const r = await hubApi('/hub/api/bots/' + encodeURIComponent(ctx.botId) + '/edit',
+                         {method: 'POST', body: JSON.stringify(body)});
+  const said = ctx.botId + '：' + ((r.body && r.body.text) || '已保存');
+  if (editCtx !== ctx) {
+    // 保存还没回来，这一次打开就已经被关掉了（现在开着的可能是另一只）：弹窗不是它的，
+    // 不去动；存成功了页面仍然要知道，好重拉名单
+    if (r.status === 200 && typeof onBotEdited === 'function') onBotEdited(said);
+    return;
+  }
+  btn.disabled = false;
+  if (r.status === 200) {
+    closeEdit();
+    if (typeof onBotEdited === 'function') onBotEdited(said);
+    return;
+  }
+  $('edit-msg').textContent = (r.body && (r.body.detail || r.body.error || r.body.text))
+                              || ('保存失败（' + r.status + '）');
+}
+
+$('edit-save').onclick = saveEdit;
+$('edit-cancel').onclick = closeEdit;
+// 关闭只有三条路：取消、Esc、保存成功。点弹窗外面不关：拖着选文字时在框外松手，
+// 会把整篇输入丢掉。
+$('editDialog').addEventListener('cancel', (e) => { e.preventDefault(); closeEdit(); });
+</script>
+</body>
+</html>
