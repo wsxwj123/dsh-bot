@@ -45,12 +45,11 @@ Telegram 会把旧程序还没确认的消息投给新网关，账本负责去�
 
 1. 停掉旧的：`launchctl bootout gui/$UID/<旧任务名>`。旧任务名见 `docs/dsh-migration/local/INVENTORY.md` 的"launchd 任务"一节，要停的是朋友圈网页、记忆整理、电话三个。plist 文件留着，回滚要用。
 2. 把旧仓库的 `configs/_global.yml` 复制一份到新仓库的 `configs/`。这个文件在 `.gitignore` 里，不会被提交。
-3. `bun gateway/scripts/autostart.ts install-shared --botlife-db ~/claudebotlife/state.db`，会装上四项：
+3. `bun gateway/scripts/autostart.ts install-shared --botlife-db ~/claudebotlife/state.db`，会装上三项：
    - 情绪（每 5 分钟）；
    - 记忆整理（每周日 4 点）；
-   - 朋友圈网页（8765，常驻）；
    - 电话（8766，常驻）。
-   朋友圈库继续用旧的那一份。
+   朋友圈库继续用旧的那一份。8765 朋友圈网页已下线，不再安装；按旧版本文档装过 `moments-web` 的机器，先执行 `bun gateway/scripts/autostart.ts uninstall moments-web` 卸掉它（它启动的 `moments/web.py` 已删除，留着会反复启动失败）。
 4. voice-bridge 和 provider-proxy 新系统也在用，照常留着。旧系统的每日事件、清理两个任务，脚本不在仓库里，没有接手；留着还是停掉由你定。
 5. 每日 wildcard 卡片：`scripts/daily_wildcards.py` 遍历启用中的 bot，按 person 在共用库 `daily_wildcards` 表里写当天 5-8 张卡；当天已有卡会跳过，重复跑不会覆盖。把它挂成每天 0:15 的 `com.dsh-bot.daily-wildcard`，plist 环境里必须带 `BOTLIFE_STATE_DB=<共用库路径>`（没设会退出 2，防止写进仓库本地库），并用 `HUB_CONFIGS_DIR` 指向要扫的配置目录（不设则读仓库 `configs/`）。排查时可加 `--dry-run` 只打印不写库，或 `--bot <id>` 只处理一只。
 
@@ -63,7 +62,7 @@ Telegram 会把旧程序还没确认的消息投给新网关，账本负责去�
 旧数据切换时没动过，旧 bot 直接接着用。新系统运行期间的聊天不在旧会话里；需要的话可以从账本里读出来（`chat_history.py` 能读账本）。
 
 **回滚共用服务：**
-1. `uninstall` 掉 `jiwen`、`memory-compactor`、`moments-web`、`voicecall`；
+1. `uninstall` 掉 `jiwen`、`memory-compactor`、`voicecall`（装过 `moments-web` 的旧机器一并卸掉）；
 2. 再 `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/<旧任务名>.plist`。
 
 ## 四、故障排查

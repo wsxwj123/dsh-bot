@@ -197,7 +197,7 @@ def _json_body():
 
 
 def _provider_or_400(raw):
-    """§4：枚举只有 codex / antigravity。anthropic 被显式移除（Claude 走 §5 原生订阅）。"""
+    """§4：枚举只有 codex / antigravity。anthropic 被显式移除（切回 Claude 原生订阅的原 8765 端点已随批 3b 下线，需手改 settings.json）。"""
     if isinstance(raw, str) and raw in OAUTH_CALLBACK_PORTS:
         return raw
     raise HubError(400, "bad_provider", "只支持 ChatGPT（codex）与 Google（antigravity）")
@@ -464,7 +464,7 @@ def _oauth_activate_locked(provider, email_hash):
     client = cliproxy_client.from_env()
     acc = _find_account(_auth_files(client), provider, email_hash)           # A1
     # 列表给的是 activatable:false，接口就不能背着页面把它切了 —— 用户自己用命令行登过的
-    # 其它渠道（典型是 anthropic）只许看与删，切 Claude 订阅走 §5 的原生端点。
+    # 其它渠道（典型是 anthropic）只许看与删，切回 Claude 原生订阅的原 8765 端点已下线。
     _provider_or_400(provider)
     aliases = _account_aliases(acc)
     if not aliases:
@@ -1388,7 +1388,7 @@ def _dm_check_base_url(raw):
     放行本机是用户在 2026-11-26 接受的 SSRF 取舍（见该文件「敏感面」）：持管理台登录的人可以让
     网关访问本机任意端口；只放三个字面名，域名、127/8 其他地址、内网段都不放。
     逃生门读 ``env_file.get``：进程环境非空值优先（``0`` 也算），否则读 hub.env，每次现读。
-    旧路径 ``_validated`` 仍只认进程环境，两条路径对 hub.env 这一行反应不同是有意的，别"统一"。
+    原 8765 路径只认进程环境，已随 8765 下线删除。
     被内网判定拒绝时答新文案 ``_DM_PRIVATE_BASE_URL_TEXT``；结构类原因透传 ``e.detail`` 原文。
     """
     if isinstance(raw, str) and any(ch in "\\@" or ch.isspace() or ord(ch) < 0x20
