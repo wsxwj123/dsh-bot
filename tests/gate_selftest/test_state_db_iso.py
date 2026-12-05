@@ -269,19 +269,20 @@ def test_对照_仓库根state_db是指向仓库外真库的软链且总闸改�
     needle = '"BOTLIFE_STATE_DB": os.path.join(base, "state.db"),'
     assert text.count(needle) == 1
     conftest.write_text(text.replace(needle, ""), encoding="utf-8")
-    for target in ("tests/acceptance/moments_same_kind", "tests/acceptance/provider_hub/test_compat.py"):
-        code, out = _pytest(repo, target, "-x", "--tb=line")
-        assert code != 0, out
-        assert "不在总闸会话目录或 pytest 临时目录之下" in out, "%s：没看到白名单保险的报错\n%s" % (target, out)
-        assert str(link) in out, "%s：报错里没带出被拒绝的 DB_PATH\n%s" % (target, out)
-        assert hashlib.sha256(outside.read_bytes()).hexdigest() == before, "%s：外部真库被动了" % target
-        assert not (tmp_path / "outside-real.db-wal").exists() and not (tmp_path / "outside-real.db-shm").exists(), \
-            "%s：外部真库旁边出现了 -wal/-shm，说明有人打开并写了它" % target
+    # 白名单保险现只剩 moments_same_kind/conftest.py 一份（provider_hub/test_compat.py 已随 8765 一起删除）
+    target = "tests/acceptance/moments_same_kind"
+    code, out = _pytest(repo, target, "-x", "--tb=line")
+    assert code != 0, out
+    assert "不在总闸会话目录或 pytest 临时目录之下" in out, "%s：没看到白名单保险的报错\n%s" % (target, out)
+    assert str(link) in out, "%s：报错里没带出被拒绝的 DB_PATH\n%s" % (target, out)
+    assert hashlib.sha256(outside.read_bytes()).hexdigest() == before, "%s：外部真库被动了" % target
+    assert not (tmp_path / "outside-real.db-wal").exists() and not (tmp_path / "outside-real.db-shm").exists(), \
+        "%s：外部真库旁边出现了 -wal/-shm，说明有人打开并写了它" % target
 
 
-@pytest.mark.parametrize("where", ["tests/acceptance/moments_same_kind", "tests/acceptance/provider_hub"])
-def test_子进程_保险函数_清掉总闸标记后拒绝_白名单内放行_白名单外拒绝(repo, where):
-    """直接调保险函数（两份各测一次）：没有总闸标记 -> fail；有标记时 tmp 内放行、tmp 外 fail。"""
+def test_子进程_保险函数_清掉总闸标记后拒绝_白名单内放行_白名单外拒绝(repo):
+    """直接调 moments_same_kind/conftest.py 里的保险函数：没有总闸标记 -> fail；有标记时 tmp 内放行、tmp 外 fail。"""
+    where = "tests/acceptance/moments_same_kind"
     probe = (
         "import sys\n"
         "import pytest\n\n\n"
@@ -290,8 +291,7 @@ def test_子进程_保险函数_清掉总闸标记后拒绝_白名单内放行_�
         "        fn = getattr(plugin, '_assert_db_path_is_temp', None)\n"
         "        if fn is not None:\n"
         "            return fn\n"
-        "    import test_compat\n"
-        "    return test_compat._assert_db_path_is_temp\n\n\n"
+        "    raise LookupError('conftest 里没找到 _assert_db_path_is_temp')\n\n\n"
         "def test_无总闸标记_拒绝(request, tmp_path_factory, tmp_path, monkeypatch):\n"
         "    fn = _find_guard(request.config)\n"
         "    monkeypatch.delattr(sys, '_dsh_bot_test_gate')\n"
