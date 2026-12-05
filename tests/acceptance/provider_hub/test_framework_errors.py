@@ -12,8 +12,8 @@ def _is_json(resp):
 
 def test_断言C_超大请求体回JSON形状413(client):
     """MAX_CONTENT_LENGTH 未在 INTERFACE 里给出具体值，用 32MB 覆盖任何合理阈值。"""
-    big = {"label": "x" * (32 * 1024 * 1024)}
-    r = client.post("/hub/api/provider", json=big)
+    big = {"telegram_token": "x" * (32 * 1024 * 1024)}
+    r = client.post("/hub/api/bots/test_token", json=big)       # 页面名单内的写接口
     assert r.status_code == 413, "超大体未被 MAX_CONTENT_LENGTH 挡住（实得 %s）" % r.status_code
     assert _is_json(r)
     assert r.get_json().get("error") == "payload_too_large"

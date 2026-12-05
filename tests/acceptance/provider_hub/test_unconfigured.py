@@ -48,8 +48,3 @@ def test_没配时写与自测端点全线503(make_client):
     bad = [(c, b) for c, b in calls
            if c != 503 or b.get("error") != "cliproxy_unconfigured"]
     assert bad == [], "这些端点没按 §0.3 回 503 cliproxy_unconfigured：%s" % bad
-
-
-# ---------------- §0.3 回落：环境变量没有时直读 hub.env ----------------
-
-

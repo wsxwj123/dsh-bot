@@ -54,8 +54,8 @@ def _assert_db_path_is_temp(db_path, tmp_path_factory):
     前提：pytest 的 --basetemp 不得指向仓库、真库所在目录或它们的上级，否则白名单里的
     「pytest 临时目录」会把它们一并放行。
 
-    同一份判定在两处各写了一遍（不合并）：本函数与 tests/acceptance/provider_hub/test_compat.py 里的
-    `_assert_db_path_is_temp`，改一处要同改另一处。
+    这份判定原先在 tests/acceptance/provider_hub/test_compat.py 里还有一份同样的写法，那个文件已删，
+    现在只剩本函数一处。
     """
     gate = getattr(sys, "_dsh_bot_test_gate", None)
     gate_dir = gate.get("dir") if isinstance(gate, dict) else None

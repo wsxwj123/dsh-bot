@@ -4,11 +4,12 @@
 依据只有三份：`.devflow/BRIEF-页面服务.md`、`INTERFACE-页面服务.md`、
 `INTERFACE-适配服务.md` 第 1、2 节。不读实现。
 
-两边怎么发请求：
-- 新的一边：adapter_util.py 的 `adapter` 夹具（令牌文件经 DSH_CONSOLE_TOKEN_FILE 指到临时目录，
+怎么发请求：
+- adapter_util.py 的 `adapter` 夹具（令牌文件经 DSH_CONSOLE_TOKEN_FILE 指到临时目录，
   假 launchctl、假家目录都已换好），用 `_hub()` 发，默认带对的令牌；
-- conftest.py 的 `web_client` 也已换成 17990 宿主；原先拿它当 8765 对照的逐字比对用例，
-  随 8765 下线删除（没有对照物了），只剩泄露用例里一条"请求进了处理函数"的前提还用它。
+- 原先拿 8765 当对照的逐字比对用例随 8765 下线删除；还要守的几条（令牌文件换内容、百分号编码的
+  供应商名、泄露用例的前提）改成断言写死的期望值。百分号编码那组的期望值是下线前在 8765 与
+  17990 上各量一次、两边一致后取下来的；另两条是 17990 上的实测值。
 
 红基线：/hub/... 还没挂上时，带对令牌的用例红在 404；没过鉴权的那几条现在就绿——
 适配服务已有的鉴权对任何路径都先回 401，挂上之后它们守的是"新挂的路由没有绕过鉴权"。
@@ -22,6 +23,7 @@ import pytest
 
 from .adapter_util import (  # noqa: F401  adapter、console_guard 是夹具，导入进来才能用
     ADAPTER_TOKEN,
+    OTHER_TOKEN,
     PROVIDER_KEY,
     TG_TOKEN,
     WRONG_TOKEN,
@@ -52,6 +54,10 @@ VENDOR = "fake-vendor-b"
 GHOST_JOB = "deadbeef"
 JOB_URL = "/hub/api/bots/restart/%s"
 ENABLED_URL = "/hub/api/bots/%s/enabled" % BOT
+#: 假 Telegram 认这个令牌时，测令牌接口回的状态码（17990 上实测）
+TEST_TOKEN_STATUS = 200
+#: 有一只 bot 时 GET /hub/api/bots 响应体的顶层键（17990 上实测）
+BOTS_LIST_KEYS = ["bots", "disabled", "overrides", "restart_available", "restart_reason", "sources"]
 
 
 def _prov(op, name=VENDOR):
@@ -152,14 +158,6 @@ def _hub(adapter, method, path, body=None, *, auth=TOKEN_HEADER, raw=None, heade
     return adapter.client.open(path, **kw)
 
 
-def _old(web_client, method, path, body=None):
-    """8765（已登录）上的同一请求。"""
-    kw = {"method": method}
-    if body is not None:
-        kw["json"] = body
-    return web_client.open(path, **kw)
-
-
 def _short(obj, n=600):
     text = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, default=str)
     return text if len(text) <= n else text[:n] + "…（截断）"
@@ -247,6 +245,21 @@ def test_名单内_没过鉴权_不调外部程序_不发请求_临时目录一�
     assert not any(changes.values()), "没过鉴权却动了文件：%r" % changes
 
 
+def test_令牌文件运行中换了内容_旧令牌401_新令牌放行且回原来那份bot列表(adapter):
+    adapter.bot(BOT)
+    before = _hub(adapter, "GET", "/hub/api/bots")
+    assert before.status_code == 200, "前提：换令牌前用原令牌应为 200，实际 %d" % before.status_code
+    adapter.token_file.write_text("\n  %s  \n" % OTHER_TOKEN, encoding="utf-8")   # 首尾空白不算令牌
+    assert_unauthorized(_hub(adapter, "GET", "/hub/api/bots"))
+    r = _hub(adapter, "GET", "/hub/api/bots", auth="Bearer " + OTHER_TOKEN)
+    assert r.status_code == 200, "换成新令牌后应放行，实际 %d：%s" % (r.status_code, _short(r.get_data(as_text=True)))
+    assert r.mimetype == "application/json", r.headers.get("Content-Type")
+    body = r.get_json()
+    assert sorted(body) == BOTS_LIST_KEYS, "响应体的键应为 %r，实际 %r" % (BOTS_LIST_KEYS, sorted(body))
+    assert [b.get("id") for b in body["bots"]] == [BOT], body["bots"]
+    assert body == before.get_json(), "新令牌拿到的 bot 列表应与换令牌前一致"
+
+
 # ================================================================ 名单外路径与错方法
 @pytest.mark.parametrize("method,path", UNLISTED, ids=_ids(UNLISTED))
 def test_名单外的hub路径_带对令牌_404_not_found且不跳转(adapter, method, path):
@@ -289,7 +302,7 @@ def _page(adapter, page):
 
 
 @pytest.mark.parametrize("page", PAGES)
-def test_三页_带对令牌_回200的HTML且恰有一行占位注释(adapter, web_client, page):
+def test_三页_带对令牌_回200的HTML且恰有一行占位注释(adapter, page):
     adapter.bot(BOT)
     r = _page(adapter, page)
     assert r.mimetype == "text/html", "页面应回 HTML，实际 %r" % r.headers.get("Content-Type")
@@ -299,7 +312,7 @@ def test_三页_带对令牌_回200的HTML且恰有一行占位注释(adapter, w
 
 
 @pytest.mark.parametrize("page", PAGES)
-def test_三页_带对令牌_页面里没有本系统导航条的元素(adapter, web_client, page):
+def test_三页_带对令牌_页面里没有本系统导航条的元素(adapter, page):
     adapter.bot(BOT)
     html = _page(adapter, page).get_data(as_text=True)
     assert NAV_HIGHLIGHT not in html, "%s 里还有导航条的高亮项 %s" % (page, NAV_HIGHLIGHT)
@@ -307,7 +320,44 @@ def test_三页_带对令牌_页面里没有本系统导航条的元素(adapter,
         assert word not in html, "%s 里还有 8765 导航的链接文字「%s」" % (page, word)
 
 
-# ================================================================ 与 8765 一致
+# ================================================================ 供应商名的百分号编码
+#: (说明, 路径里那一段（已编码）, 合法时转给网关的名字；None 表示名字不合法、不该转给网关)
+ENCODED_NAMES = [
+    ("中文和空格", quote("测试 供应商", safe=""), None),
+    ("名字里本身带百分号", quote("百分号%20名", safe=""), None),     # 只解码一次得「百分号%20名」，不合法
+    ("合法名字里有字母被编码", "%46ake_Vendor-B", "Fake_Vendor-B"),
+    ("编码后的百分号_只解一次", "Fake%2546", None),                 # 解一次是 Fake%46（不合法）；解两次会变成合法的 FakeF
+]
+BAD_PROVIDER = {"ok": False, "error": "bad_provider", "text": "供应商名字不合法"}
+#: models 这一操作不带 action 时的回应：名字合法也不转给网关
+BAD_ACTION = {"ok": False, "error": "bad_action", "text": "action 只能是 add、remove、set_context、set_input"}
+
+
+def _echo_gateway(adapter):
+    gw = adapter.gateway()
+    gw.routes = _EchoRoutes()
+    return gw
+
+
+@pytest.mark.parametrize("op", ["preview", "models", "refresh", "test", "remove"])
+@pytest.mark.parametrize("label,segment,name", ENCODED_NAMES, ids=[n[0] for n in ENCODED_NAMES])
+def test_供应商名按百分号编码只解码一次_合法的原样转给网关_不合法的400且不转(adapter, label, segment, name, op):
+    gw = _echo_gateway(adapter)
+    adapter.bot(BOT, gw_port=gw.port)
+    r = _hub(adapter, "POST", "/hub/api/dsh-model/provider/%s/%s" % (segment, op), {})
+    seen = [(q["method"], q["path"], q["json"]) for q in gw.requests]
+    if name is None:
+        want_status, want_body, want_seen = 400, BAD_PROVIDER, []
+    elif op == "models":
+        want_status, want_body, want_seen = 400, BAD_ACTION, []
+    else:
+        forwarded = ("POST", "/v1/provider/%s" % op, {"name": name})
+        want_status, want_seen = 200, [forwarded]
+        want_body = {"ok": True, "echo": {"method": forwarded[0], "path": forwarded[1], "json": forwarded[2]}}
+    assert (r.status_code, r.mimetype) == (want_status, "application/json"), "实际 %d %s：%s" % (
+        r.status_code, r.mimetype, _short(r.get_data(as_text=True)))
+    assert r.get_json() == want_body
+    assert seen == want_seen, "转给网关的请求不对：%r" % (seen,)
 
 
 # ================================================================ 令牌与密钥不外泄
@@ -318,25 +368,26 @@ LEAK_PROBES = [("GET", "/hub/bots", 200), ("GET", "/hub/addbot", 200), ("GET", "
 
 
 @pytest.mark.parametrize("method,path,status", LEAK_PROBES, ids=_ids(LEAK_PROBES))
-def test_带对令牌_响应体和响应头里都不出现令牌原文(adapter, web_client, method, path, status):
+def test_带对令牌_响应体和响应头里都不出现令牌原文(adapter, method, path, status):
     adapter.bot(BOT)
     r = _hub(adapter, method, path)
     assert r.status_code == status, "%s %s 应为 %d，实际 %d" % (method, path, status, r.status_code)
     assert ADAPTER_TOKEN not in response_text(r), "%s %s 的响应里出现了令牌原文" % (method, path)
 
 
-def test_请求头里的令牌和请求体里的令牌密钥_都不进日志和输出(adapter, web_client, telegram, caplog, capfd):
+def test_请求头里的令牌和请求体里的令牌密钥_都不进日志和输出(adapter, telegram, caplog, capfd):
     caplog.set_level(logging.DEBUG)
     gw = adapter.model_gateway()
     adapter.bot(BOT, gw_port=gw.port)
     body_tg = "700000002:FAKE-BODY-TG-TOKEN-never-log-QQrrSStt"
     body_key = "sk-FAKE-BODY-PROVIDER-KEY-never-log-1a2b3c4d"
-    want = _old(web_client, "POST", "/hub/api/bots/test_token", {"telegram_token": body_tg}).status_code
-    caplog.clear()
-    capfd.readouterr()                         # 8765 那次留下的不算
     got = _hub(adapter, "POST", "/hub/api/bots/test_token", {"telegram_token": body_tg})
-    assert got.status_code == want, "前提：这条请求要真的进了处理函数（状态码应同 8765 的 %d，实际 %d）" % (
-        want, got.status_code)
+    # 前提：这条请求真的进了处理函数（过了鉴权、路由命中），并且真的拿令牌去问了 Telegram 假桩
+    assert got.status_code not in (401, 404, 405), "前提不成立：没进处理函数，实际 %d" % got.status_code
+    assert got.status_code == TEST_TOKEN_STATUS, "前提：应为 %d，实际 %d：%s" % (
+        TEST_TOKEN_STATUS, got.status_code, _short(got.get_data(as_text=True)))
+    assert telegram.hits == [("GET", "/bot%s/getMe" % body_tg)], "前提：应向假 Telegram 问一次 getMe，实际 %r" % (
+        telegram.hits,)
     _hub(adapter, "POST", "/hub/api/dsh-model/provider/save", {"name": "fake-vendor-new", "key": body_key})
     _hub(adapter, "POST", "/hub/api/bots/test_token", {"telegram_token": body_tg}, auth=WRONG_HEADER)
     out, err = capfd.readouterr()

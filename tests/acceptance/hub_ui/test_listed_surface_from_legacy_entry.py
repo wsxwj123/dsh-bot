@@ -5,11 +5,17 @@ legacy_entry 整个目录量的是 8765 的「旧系统供应商只留入口」�
 口令门、/api/*、/styles），随 8765 下线删除；其中打页面名单（`/hub/bots`、`/hub/addbot`、
 `/hub/dsh-model`、`/hub/params` 及其 `/hub/api/*`）的用例原样挪到这里，宿主换成 17990
 适配服务（本目录 conftest 的 `hub`，每个请求带对的令牌）。断言与原用例逐字相同，只去掉了
-8765 专有的路径参数；两条框架级错误按 17990 的既有错误体形状（ok/code）断言。
+8765 专有的路径参数；两条框架级错误按 17990 的既有错误体形状（ok/code）断言；launchctl 那条
+改用总闸毒丸的调用记录记账。
 
-原出处：legacy_entry/test_json_key_order.py（键的顺序三条）、
-legacy_entry/test_unchanged_surface.py（其余各条）。
+原出处：legacy_entry/test_json_key_order.py（键的顺序三条）；legacy_entry/test_unchanged_surface.py
+里打页面名单的那几条（页面 200、授权账号、系统参数、bot 状态、供应商与模型、模板、launchctl、
+两条框架级错误、不带那三个头）。那个文件里其余的用例没有挪、随 8765 下线删除：打 8765 专有入口的
+（/hub 首页与卡片、/hub/provider、/styles、朋友圈跳转与 /api/*、/image、口令门与管理锁），以及打
+名单外接口的（/hub/api/provider、/hub/api/claude-native/activate、/hub/api/setup/status）。
 """
+import os
+
 import pytest
 
 #: 原 le_util.LEGACY_ONLY_HEADERS：只有旧系统那边才带的三个头
@@ -55,6 +61,21 @@ def test_错误体_error在detail之前(hub):
 
 
 # ============================================================ 不变的面（原 test_unchanged_surface.py）
+
+def _launchctl_calls(total_gate):
+    """总闸毒丸记下的 launchctl 调用（会话级记录，按发生顺序）。"""
+    return [rec for rec in total_gate.records() if rec and rec[0] == "launchctl"]
+
+
+def test_量这些接口期间_没有调launchctl(hub, total_gate):
+    assert os.environ.get("HUB_LAUNCHCTL") == total_gate.poison_launchctl, \
+        "前提：HUB_LAUNCHCTL 应指着总闸的毒丸，调用才记得下来"
+    before = _launchctl_calls(total_gate)
+    codes = {path: go(hub, path).status_code
+             for path in ("/hub/api/bots", "/hub/api/dsh-model", "/hub/api/params")}
+    assert codes == {"/hub/api/bots": 200, "/hub/api/dsh-model": 200, "/hub/api/params": 200}, codes
+    assert _launchctl_calls(total_gate)[len(before):] == [], _launchctl_calls(total_gate)[len(before):]
+
 
 @pytest.mark.parametrize("path", ["/hub/params", "/hub/bots", "/hub/addbot", "/hub/dsh-model"])
 def test_页面仍是200的HTML(hub, path):

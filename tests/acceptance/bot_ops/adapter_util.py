@@ -18,6 +18,7 @@ import copy
 import json
 import os
 import re
+import secrets
 import signal
 import socket
 import subprocess
@@ -468,7 +469,7 @@ def adapter(sandbox, tmp_path, monkeypatch, launchctl, heartbeat, as_darwin, con
     """
     assert os.environ["HOME"] == str(sandbox.home) == os.environ["USERPROFILE"]
     token_dir = tmp_path / "console-token"
-    token_dir.mkdir(mode=0o700)
+    token_dir.mkdir(mode=0o700, exist_ok=True)   # web_client 先建了同一目录时不报 FileExistsError
     token_file = token_dir / "adapter.token"
     token_file.write_text(ADAPTER_TOKEN, encoding="utf-8")
     token_file.chmod(0o600)
@@ -481,15 +482,65 @@ def adapter(sandbox, tmp_path, monkeypatch, launchctl, heartbeat, as_darwin, con
     env.close()
 
 
-def hub_test_client(tmp_dir, monkeypatch, client_class=None, token=ADAPTER_TOKEN):
+#: hub_test_client 的 token 参数缺省值：本次随机生成一个令牌
+RANDOM_TOKEN = object()
+
+
+def _real_home():
+    """真实家目录：按用户数据库取，不看 HOME（隔离夹具早把 HOME 换了，导入期的 ~ 也可能已被换过）。
+
+    Windows 没有 pwd：退到 HOMEDRIVE + HOMEPATH（隔离夹具只换 HOME 与 USERPROFILE）；也取不到就回 None。
+    """
+    try:
+        import pwd
+    except ImportError:
+        drive, rest = os.environ.get("HOMEDRIVE"), os.environ.get("HOMEPATH")
+        return Path(drive + rest) if drive and rest else None
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
+def _under(path, root):
+    """path 在 root 之下（含相等）。abspath 与 realpath 两种写法都要落在里面。"""
+    for p, r in ((os.path.abspath(path), os.path.abspath(root)),
+                 (os.path.realpath(path), os.path.realpath(root))):
+        try:
+            Path(p).relative_to(r)
+        except ValueError:
+            return False
+    return True
+
+
+def _assert_isolated(tmp_dir):
+    """HOME、CLAUDE_TGBOT_HOME、HUB_ENV_FILE 都得在本例 tmp 目录或 pytest 临时基目录（tmp 的上一级）之下，
+    且 HOME 不是真实家目录。"""
+    roots = [Path(tmp_dir), Path(tmp_dir).parent]
+    real_home = _real_home()
+    if real_home is not None:
+        assert os.path.realpath(os.environ["HOME"]) != os.path.realpath(real_home), \
+            "HOME 还指着真实家目录，先让隔离夹具把它换到 tmp"
+        assert not any(_under(real_home, r) for r in roots), \
+            "tmp 目录 %s 就在真实家目录上或它的上级，隔离判定失效" % tmp_dir
+    for name in ("HOME", "CLAUDE_TGBOT_HOME", "HUB_ENV_FILE"):
+        value = os.environ.get(name)
+        assert value, "%s 没设，先让隔离夹具把它指到 tmp" % name
+        assert any(_under(value, r) for r in roots), \
+            "%s=%s 不在本例 tmp 目录 %s 或 pytest 临时基目录之下" % (name, value, tmp_dir)
+
+
+def hub_test_client(tmp_dir, monkeypatch, client_class=None, token=RANDOM_TOKEN):
     """17990 适配服务（`create_app()`）的测试客户端，供页面名单 `/hub/...` 的用例当宿主。
 
     - 令牌文件写在 ``<tmp_dir>/console-token/adapter.token``（0600），经 DSH_CONSOLE_TOKEN_FILE 指过去；
+      与 `adapter` 夹具是同一个文件，两者不要在同一用例里同时用（后写的令牌会顶掉先写的）；
+    - token 缺省时随机生成；给字符串就用它；给 None 时令牌文件照样写一个随机令牌，但客户端不带
+      Authorization（给"没带令牌回 401"的用例用）。文件里的令牌挂在客户端的 ``.token`` 上；
     - 返回的客户端（及同一应用再开的客户端）每个请求默认带 ``Authorization: Bearer <token>``；用例自己给了 Authorization 头的，以自己给的为准；
-    - HOME、CLAUDE_TGBOT_HOME、HUB_ENV_FILE 由调用方的隔离夹具指到 tmp，这里只断言 HOME 已不是真实家目录。
+    - HOME、CLAUDE_TGBOT_HOME、HUB_ENV_FILE 由调用方的隔离夹具指到 tmp，这里断言它们都在 tmp 之下、HOME 不是真实家目录。
     """
-    assert Path(os.environ["HOME"]).resolve() != Path(REAL_CONSOLE_DIR).parents[1].resolve(), \
-        "HOME 还指着真实家目录，先让隔离夹具把它换到 tmp"
+    _assert_isolated(tmp_dir)
+    send_token = token is not None
+    if token is None or token is RANDOM_TOKEN:
+        token = secrets.token_hex(24)
     token_dir = Path(tmp_dir) / "console-token"
     token_dir.mkdir(mode=0o700, exist_ok=True)
     token_file = token_dir / "adapter.token"
@@ -506,7 +557,9 @@ def hub_test_client(tmp_dir, monkeypatch, client_class=None, token=ADAPTER_TOKEN
 
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
-            self.environ_base["HTTP_AUTHORIZATION"] = "Bearer " + token
+            self.token = token
+            if send_token:
+                self.environ_base["HTTP_AUTHORIZATION"] = "Bearer " + token
 
     app = importlib.import_module("moments.adapter_service").create_app()
     app.config["TESTING"] = True
