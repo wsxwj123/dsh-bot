@@ -343,5 +343,6 @@ def main() -> int:
     print(f"skip: {bot} 不是新网关在跑的 bot（{reason}）", file=sys.stderr)
     return 0
 
+
 if __name__ == "__main__":
     sys.exit(main())
