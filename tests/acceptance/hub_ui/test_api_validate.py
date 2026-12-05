@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""契约 2 的校验与错误：管理台新端点的参数校验、没有网关时的 503、鉴权（admin_unauthorized）。
+"""契约 2 的校验与错误：管理台新端点的参数校验、没有网关时的 503（8765 口令门的鉴权用例已随 8765 下线删除）。
 
 这些用例都在"没有在跑的新系统网关"的隔离环境里跑（沙箱里没有任何 DSH bot），
 连网关的分支见 test_api_gateway.py。
@@ -14,9 +14,6 @@ SAVE = "/hub/api/dsh-model/provider/save"
 REMOVE = "/hub/api/dsh-model/provider/{}/remove"
 MODELS = "/hub/api/dsh-model/provider/{}/models"
 EFFORT = "/hub/api/dsh-model/{}/effort"
-
-PW = "hub-access-pw-12345"
-ADMIN = "hub-admin-pw-67890"
 
 
 def body(r):
@@ -213,48 +210,3 @@ def test_列表_恒200不抛网络错误(hub, dsh_bot):
     dsh_bot(name="testbot", port=free_port())
     r = hub.get("/hub/api/dsh-model")
     assert r.status_code == 200, "网关连不上也必须 200，实得 %s" % r.status_code
-
-
-# ---------------------------------------------------------------- 鉴权（契约第 5 节末）
-
-def test_双口令_只持access_cookie_四个写端点都401_admin_unauthorized(make_client, login):
-    c = make_client(HUB_ACCESS_PASSWORD=PW, HUB_ADMIN_PASSWORD=ADMIN)
-    assert login(c, PW).status_code == 303, "前置条件 登录应成功"
-    calls = [
-        ("POST", SAVE, {"name": "myproxy", "api": "openai-completions",
-                        "baseURL": "https://api.example.com/v1", "key": "sk-test-00000000"}),
-        ("POST", REMOVE.format("myproxy"), {}),
-        ("POST", MODELS.format("myproxy"), {"action": "add", "id": "m1"}),
-        ("POST", EFFORT.format("testbot"), {"effort": "low"}),
-    ]
-    for method, path, payload in calls:
-        r = c.post(path, json=payload)
-        assert r.status_code == 401, "%s 只持 access cookie 应 401，实得 %s" % (path, r.status_code)
-        assert body(r) == {"error": "admin_unauthorized"}, "%s 实得 %s" % (path, body(r))
-
-
-def test_双口令_只持access_cookie_读接口同样401(make_client, login):
-    """is_admin_path 覆盖整个 /hub/*（契约第 5 节末点名要钉住）。"""
-    c = make_client(HUB_ACCESS_PASSWORD=PW, HUB_ADMIN_PASSWORD=ADMIN)
-    login(c, PW)
-    r = c.get("/hub/api/dsh-model")
-    assert r.status_code == 401, "实得 %s" % r.status_code
-    assert (body(r) or {}).get("error") == "admin_unauthorized", "实得 %s" % body(r)
-
-
-def test_双口令_两把cookie都有_写端点正常通过鉴权(make_client, login):
-    c = make_client(HUB_ACCESS_PASSWORD=PW, HUB_ADMIN_PASSWORD=ADMIN)
-    assert login(c, PW, ADMIN).status_code == 303, "两把口令都对时登录应成功"
-    r = c.post(SAVE, json={"name": "myproxy", "api": "openai-completions",
-                           "baseURL": "https://api.example.com/v1", "key": "sk-test-00000000"})
-    assert r.status_code == 503, "过了鉴权、没有网关应是 503，实得 %s（%s）" % (r.status_code, body(r))
-    assert (body(r) or {}).get("error") == "no_gateway", "实得 %s" % body(r)
-
-
-def test_单口令模式_拿到全站口令就能改(make_client, login):
-    """契约第 5 节末：没设 HUB_ADMIN_PASSWORD 时单口令就是能改（既有设计）。"""
-    c = make_client(HUB_ACCESS_PASSWORD=PW)
-    assert login(c, PW).status_code == 303
-    r = c.post(SAVE, json={"name": "myproxy", "api": "openai-completions",
-                           "baseURL": "https://api.example.com/v1", "key": "sk-test-00000000"})
-    assert r.status_code == 503, "单口令下应走到找网关（503），实得 %s（%s）" % (r.status_code, body(r))

@@ -2,8 +2,8 @@
 """loopback-base-url 验收用例（黑盒）。
 
 唯一需求来源：`.devflow/loopback-base-url-接口.md`。只经对外入口调用：
-- 新路径 `POST /hub/api/dsh-model/provider/save`（请求体 `baseURL`）；
-- 旧路径 `POST /hub/api/provider`（请求体 `base_url`，第 20 条）。
+- 新路径 `POST /hub/api/dsh-model/provider/save`（请求体 `baseURL`）。
+（旧路径 `POST /hub/api/provider` 的第 20 条随 8765 下线删除，宿主是 17990 适配服务。）
 
 网关用本机假件（StubGateway）扮演：被拒的地址一条请求都不该落到它身上。
 hub.env 一律是 `HUB_ENV_FILE` 指向的 tmp_path 下临时文件（web_client 夹具设置），
@@ -16,7 +16,6 @@ import pytest
 
 SAVE = "/hub/api/dsh-model/provider/save"
 GW_SAVE = "/v1/provider/save"
-OLD_PROVIDER = "/hub/api/provider"
 ESCAPE = "HUB_ALLOW_PRIVATE_BASE_URL"
 
 #: 内网判定不通过时的固定文案 T
@@ -209,16 +208,6 @@ def test_19_没有网关时_本机地址与公网地址答复相同且不是bad_
         ((r_loc.status_code, r_loc.get_json()), (r_pub.status_code, r_pub.get_json()))
     assert not (r_loc.status_code == 400
                 and (r_loc.get_json() or {}).get("error") == "bad_url"), r_loc.get_json()
-
-
-def test_20_旧路径provider提交本机地址_逃生门关_仍400_bad_base_url_private(web_client, hub_env):
-    assert not hub_env.path.exists()
-    r = web_client.post(OLD_PROVIDER, json={
-        "label": "Local", "kind": "openai", "base_url": "http://127.0.0.1:8317/v1",
-        "api_key": "sk-test-000000000000", "upstream_model": "deepseek-v4-flash",
-        "model_alias": "claude-sonnet-4-5-20250929"})
-    assert r.status_code == 400, (r.status_code, r.get_data(as_text=True)[:400])
-    assert r.get_json()["error"] == "bad_base_url_private", r.get_json()
 
 
 # ------------------------------------------------------------ 逃生门（14-17、26、27）

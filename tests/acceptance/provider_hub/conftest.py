@@ -41,7 +41,6 @@ def _require_total_gate():
 _require_total_gate()
 del _require_total_gate
 
-import importlib
 import json
 import os
 import sys
@@ -53,31 +52,9 @@ _ROOT = Path(__file__).resolve().parents[3]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-REPO_ROOT = _ROOT
 FAKE_KEY = "sk-test-0000000000000000000000"
 FAKE_MGMT_KEY = "sk-test-mgmt-key-0000"
 FAKE_DOWNSTREAM_KEY = "sk-test-downstream-0000"
-
-
-def _load_app():
-    """重新导入门户 Flask app（env 在导入期被读，所以每次改 env 都要重载）。
-
-    黑盒探测入口：INTERFACE §0 只说"既有 Flask 进程 moments/web.py"，没写导出名。
-    这里按 Flask 惯例依次试 app / application / create_app()，都没有就 fail，
-    并把找到的属性名报出来，方便实现方对齐。
-    """
-    for name in ("moments.web",):
-        mod = sys.modules.get(name)
-        mod = importlib.reload(mod) if mod else importlib.import_module(name)
-        for attr in ("app", "application"):
-            obj = getattr(mod, attr, None)
-            if obj is not None and hasattr(obj, "test_client"):
-                return obj
-        factory = getattr(mod, "create_app", None)
-        if callable(factory):
-            return factory()
-    raise AssertionError(
-        "moments.web 未导出可用的 Flask app（试过 app / application / create_app()）")
 
 
 @pytest.fixture
@@ -101,6 +78,9 @@ def _isolate(tmp_path, monkeypatch, settings_path):
               "ACCESS_PASSWORD"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("MOMENTS_WEB_HOST", "127.0.0.1")
+    (tmp_path / "fakehome").mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(tmp_path / "fakehome"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "fakehome"))   # Windows 上 expanduser 读它
     monkeypatch.setenv("CLAUDE_TGBOT_HOME", str(tmp_path / "tgbot-home"))
     (tmp_path / "tgbot-home").mkdir(exist_ok=True)
     # §0.3：环境变量读不到时门户会回落直读 hub.env。测试必须用 HUB_ENV_FILE 指向 tmp，
@@ -112,6 +92,10 @@ def _isolate(tmp_path, monkeypatch, settings_path):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stub_cliproxy import StubCliproxy  # noqa: E402
 from stub_dispatcher import StubDispatcher  # noqa: E402
+# 17990 宿主的令牌客户端照 bot_ops/adapter_util.py 的写法复用；bot_ops 是 tests/acceptance 下的包
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bot_ops.adapter_util import hub_test_client  # noqa: E402
 
 
 @pytest.fixture
@@ -126,10 +110,11 @@ def stub():
 
 
 @pytest.fixture
-def make_client(monkeypatch, stub):
-    """(**env) -> (client, app)。每次调用按给定 env 重载门户，拿一个新的测试客户端。
+def make_client(tmp_path, monkeypatch, stub):
+    """(**env) -> (client, app)。按给定 env 起一个 17990 适配服务（页面名单的宿主）的测试客户端。
 
-    env 缺省：门关闭（无 HUB_ACCESS_PASSWORD）、cliproxy 指向桩、anthropic 兼容=1。
+    env 缺省：cliproxy 指向桩、anthropic 兼容=1。客户端每个请求默认带对的令牌
+    （令牌文件在 tmp，见 bot_ops/adapter_util.hub_test_client），同一个 app 再开的客户端也带。
     """
     def _make(**env):
         base = {
@@ -144,15 +129,14 @@ def make_client(monkeypatch, stub):
         for k, v in env.items():
             if v is None:
                 monkeypatch.delenv(k, raising=False)
-        app = _load_app()
-        app.config["TESTING"] = True
-        return app.test_client(), app
+        c = hub_test_client(tmp_path, monkeypatch)
+        return c, c.application
     return _make
 
 
 @pytest.fixture
 def client(make_client):
-    """默认客户端：门关闭（老用户零改造形态），可直达全部路由。"""
+    """默认客户端：17990 适配服务，带对的令牌，cliproxy 指向桩。"""
     c, _ = make_client()
     return c
 
@@ -196,17 +180,6 @@ def _body(resp):
         return {"_raw_text": resp.get_data(as_text=True)[:800],
                 "_ctype": resp.headers.get("Content-Type", "")}
     return j
-
-
-def login(client, password=None, admin_password=None):
-    """走 §1.5 的表单登录（application/x-www-form-urlencoded），返回原始响应。"""
-    form = {}
-    if password is not None:
-        form["password"] = password
-    if admin_password is not None:
-        form["admin_password"] = admin_password
-    return client.post("/login", data=form,
-                       content_type="application/x-www-form-urlencoded")
 
 
 def provider_payload(**over):

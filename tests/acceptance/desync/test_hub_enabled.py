@@ -1,6 +1,7 @@
 """需求⑤（公开管理台）：POST /hub/api/bots/<id>/enabled 响应契约（INTERFACE §10.6）。
 Flask test client + HUB_CONFIGS_DIR；subprocess 全部打桩为抛错（r5 不调 launchctl，调了就失败）。
-Flask app 对象名契约未给：在 moments.web 模块属性里找 Flask 实例。
+宿主是 17990 适配服务（`moments.adapter_service.create_app()`），每个请求带对的令牌；
+令牌文件、CLAUDE_TGBOT_HOME、HUB_ENV_FILE 都钉在本例的 tmp（HOME 由 iso 钉住）。
 
 2026-10-12 同步：`INTERFACE-新系统bot运维.md` 第 6 稿 §4b 把这个端点收成「只对新系统的 bot 开放」。
 本目录的 bot 都造在旧系统配置根（HUB_CONFIGS_DIR）下，所以原先断言「200 + 写盘」的三条改成
@@ -9,10 +10,17 @@ Flask app 对象名契约未给：在 moments.web 模块属性里找 Flask 实�
 """
 import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
-from test_producers_enabled import _mw, cfg
+from test_producers_enabled import cfg
+
+# 17990 宿主的令牌客户端照 bot_ops/adapter_util.py 的写法复用；bot_ops 是 tests/acceptance 下的包
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bot_ops.adapter_util import hub_test_client  # noqa: E402
 
 
 @pytest.fixture
@@ -21,12 +29,10 @@ def hub(iso, registry, monkeypatch):
         raise AssertionError("subprocess 被调用（r5 不得调 launchctl 等）")
     for n in ("run", "Popen", "call", "check_call", "check_output"):
         monkeypatch.setattr(subprocess, n, boom)
-    from flask import Flask
-    w = _mw(registry)
-    apps = [v for v in vars(w).values() if isinstance(v, Flask)]
-    assert apps, "moments.web 未暴露 Flask app"
-    apps[0].config["TESTING"] = True
-    return apps[0].test_client()
+    os.makedirs(os.path.join(iso["root"], "tgbot-home"), exist_ok=True)
+    monkeypatch.setenv("CLAUDE_TGBOT_HOME", os.path.join(iso["root"], "tgbot-home"))
+    monkeypatch.setenv("HUB_ENV_FILE", os.path.join(iso["root"], "hub.env"))
+    return hub_test_client(iso["root"], monkeypatch)
 
 
 def _yml(iso, bot):

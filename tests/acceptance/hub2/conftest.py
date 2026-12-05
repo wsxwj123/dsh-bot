@@ -52,7 +52,6 @@ def _require_total_gate():
 _require_total_gate()
 del _require_total_gate
 
-import importlib
 import json
 import os
 import socket
@@ -79,21 +78,11 @@ FAKE_TOKEN = "123456789:test-AAaaBBbbCCccDDddEEeeFFggHHhh11"
 FAKE_TOKEN_2 = "123456780:test-ZZzzYYyyXXxxWWwwVVvvUUuuTTss22"
 
 import spec  # noqa: E402
+# 17990 宿主的令牌客户端照 bot_ops/adapter_util.py 的写法复用；bot_ops 是 tests/acceptance 下的包
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bot_ops.adapter_util import hub_test_client  # noqa: E402
 from stub_telegram import StubTelegram  # noqa: E402
-
-
-def _load_app():
-    """重新导入门户 Flask app（env 在导入期被读，改 env 必须重载）。照抄一期做法。"""
-    mod = sys.modules.get("moments.web")
-    mod = importlib.reload(mod) if mod else importlib.import_module("moments.web")
-    for attr in ("app", "application"):
-        obj = getattr(mod, attr, None)
-        if obj is not None and hasattr(obj, "test_client"):
-            return obj
-    factory = getattr(mod, "create_app", None)
-    if callable(factory):
-        return factory()
-    raise AssertionError("moments.web 未导出可用的 Flask app（试过 app/application/create_app()）")
 
 
 def free_port():
@@ -220,17 +209,20 @@ def _no_touch_real():
 
 
 @pytest.fixture
-def make_client(monkeypatch, configs_dir, launchagents_dir):
-    """(**env) -> (client, app)。按给定 env 重载门户拿测试客户端。"""
+def make_client(tmp_path, monkeypatch, configs_dir, launchagents_dir):
+    """(**env) -> (client, app)。按给定 env 起一个 17990 适配服务（页面名单的宿主）的测试客户端。
+
+    客户端每个请求默认带对的令牌（令牌文件在 tmp，见 bot_ops/adapter_util.hub_test_client）；
+    同一个 app 再开的客户端也带。
+    """
     def _make(**env):
         for k, v in env.items():
             if v is None:
                 monkeypatch.delenv(k, raising=False)
             else:
                 monkeypatch.setenv(k, str(v))
-        app = _load_app()
-        app.config["TESTING"] = True
-        return app.test_client(), app
+        c = hub_test_client(tmp_path, monkeypatch)
+        return c, c.application
     return _make
 
 
@@ -267,7 +259,7 @@ class _Api:
 
 @pytest.fixture
 def client(make_client):
-    """默认客户端：门关闭（一期老用户形态），可直达 /hub*。"""
+    """默认客户端：17990 适配服务，带对的令牌。"""
     c, _ = make_client()
     return c
 
@@ -320,30 +312,9 @@ def version_of(path):
     return f"{st.st_mtime_ns}-{st.st_size}"
 
 
-def login(client, password=None, admin_password=None):
-    form = {}
-    if password is not None:
-        form["password"] = password
-    if admin_password is not None:
-        form["admin_password"] = admin_password
-    return client.post("/login", data=form,
-                       content_type="application/x-www-form-urlencoded")
-
-
 def pytest_configure(config):
     config.addinivalue_line("markers", "slow: 含真实等待（10s getMe 超时 / 30s 探活）")
     config.addinivalue_line("markers", "concurrency: 起线程，可能受调度影响")
-
-
-@pytest.fixture
-def as_api():
-    """把任意 test_client 包成 (code, body) 形式（避免用例去 import conftest）。"""
-    return _Api
-
-
-@pytest.fixture
-def do_login():
-    return login
 
 
 @pytest.fixture

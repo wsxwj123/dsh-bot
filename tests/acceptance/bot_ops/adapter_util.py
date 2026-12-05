@@ -481,6 +481,39 @@ def adapter(sandbox, tmp_path, monkeypatch, launchctl, heartbeat, as_darwin, con
     env.close()
 
 
+def hub_test_client(tmp_dir, monkeypatch, client_class=None, token=ADAPTER_TOKEN):
+    """17990 适配服务（`create_app()`）的测试客户端，供页面名单 `/hub/...` 的用例当宿主。
+
+    - 令牌文件写在 ``<tmp_dir>/console-token/adapter.token``（0600），经 DSH_CONSOLE_TOKEN_FILE 指过去；
+    - 返回的客户端（及同一应用再开的客户端）每个请求默认带 ``Authorization: Bearer <token>``；用例自己给了 Authorization 头的，以自己给的为准；
+    - HOME、CLAUDE_TGBOT_HOME、HUB_ENV_FILE 由调用方的隔离夹具指到 tmp，这里只断言 HOME 已不是真实家目录。
+    """
+    assert Path(os.environ["HOME"]).resolve() != Path(REAL_CONSOLE_DIR).parents[1].resolve(), \
+        "HOME 还指着真实家目录，先让隔离夹具把它换到 tmp"
+    token_dir = Path(tmp_dir) / "console-token"
+    token_dir.mkdir(mode=0o700, exist_ok=True)
+    token_file = token_dir / "adapter.token"
+    token_file.write_text(token, encoding="utf-8")
+    token_file.chmod(0o600)
+    monkeypatch.setenv("DSH_CONSOLE_TOKEN_FILE", str(token_file))
+    monkeypatch.delenv("DSH_CONSOLE_HOST", raising=False)
+    monkeypatch.delenv("DSH_CONSOLE_PORT", raising=False)
+    import importlib
+    from flask.testing import FlaskClient
+
+    class _TokenClient(client_class or FlaskClient):
+        """同一个应用再开的客户端（``client.application.test_client()``）也默认带令牌。"""
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.environ_base["HTTP_AUTHORIZATION"] = "Bearer " + token
+
+    app = importlib.import_module("moments.adapter_service").create_app()
+    app.config["TESTING"] = True
+    app.test_client_class = _TokenClient
+    return app.test_client()
+
+
 # ---------------------------------------------------------------- 命令行启动
 def _group_alive(proc):
     """子进程所在的进程组里还有没有活着的（POSIX）。Windows 上只看它自己。"""

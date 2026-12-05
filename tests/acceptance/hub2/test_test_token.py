@@ -179,7 +179,7 @@ def test_测token_上游描述里的控制字符被剔除且截到200字(apif, t
 ])
 def test_getMe基址形状非法_启动不炸_API一律503且零外呼(make_client, base):
     """§13 A12（安全审计 M2，修订 R2-1）：注册期炸 import 会把 bot 进程连坐打死
-    （一期 hub_auth 有同类 sys.exit→503 降级先例；BUG-24 明令 record_once 无副作用）。
+    （同类「sys.exit 改为 503 降级」早有先例；BUG-24 明令 record_once 无副作用）。
     改为：启动**不炸**，_ab API 一律 503 addbot_misconfigured，一个字节 token 都不外送
     —— R2-1「绝不把 token 送往陌生主机」的安全语义原样保住。"""
     c, _ = make_client(HUB_TELEGRAM_API_BASE=base)   # 启动必须成活

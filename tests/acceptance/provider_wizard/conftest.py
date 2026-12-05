@@ -38,7 +38,6 @@ def _require_total_gate():
 _require_total_gate()
 del _require_total_gate
 
-import importlib
 import json
 import os
 import shutil
@@ -56,6 +55,10 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(HERE))
 from _pw_util import OWNER  # noqa: E402
+# 17990 宿主的令牌客户端照 bot_ops/adapter_util.py 的写法复用；bot_ops 是 tests/acceptance 下的包
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+from bot_ops.adapter_util import hub_test_client  # noqa: E402
 
 BUN = shutil.which("bun")
 REAL_DSH_HOME = Path(os.path.expanduser("~")) / ".dsh-bot"   # 在任何 monkeypatch 之前定住
@@ -156,22 +159,7 @@ def run_import(sandbox):
     return _run
 
 
-def _load_app():
-    mod = sys.modules.get("moments.web")
-    mod = importlib.reload(mod) if mod else importlib.import_module("moments.web")
-    for attr in ("app", "application"):
-        obj = getattr(mod, attr, None)
-        if obj is not None and hasattr(obj, "test_client"):
-            return obj
-    factory = getattr(mod, "create_app", None)
-    if callable(factory):
-        return factory()
-    raise AssertionError("moments.web 未导出可用的 Flask app")
-
-
 @pytest.fixture
-def hub(sandbox):
-    """管理台测试客户端（门关闭：未设 HUB_ACCESS_PASSWORD）。"""
-    app = _load_app()
-    app.config["TESTING"] = True
-    return app.test_client()
+def hub(sandbox, monkeypatch):
+    """管理台测试客户端：17990 适配服务（页面名单的宿主），每个请求默认带对的令牌。"""
+    return hub_test_client(sandbox["tmp"], monkeypatch)

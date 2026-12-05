@@ -9,10 +9,7 @@
 2. 管理台看到的"在跑的新系统网关"用假网关（本机 HTTP stub）扮演，绝不连真实 bot；
 3. 管理台用 Flask test_client，不监听端口；
 4. 真网关的用例要用 bun 起子进程（可选），没有 bun 时那批自动 skip；
-5. 画风数据文件（styles.json）由 styles_env 夹具钉在 tmp。moments.styles_routes 的
-   路径常量在 import 期求值，落在哪取决于 pytest 收集顺序（实测 tests/unit 与本目录
-   一起跑时它指向真实的 ~/.claude/skills/novelai-skill），碰画风数据的用例必须显式依赖
-   styles_env，不许拿默认值去读。
+5. 页面与 /hub/api/* 的宿主是 17990 适配服务（create_app），每个请求带 tmp 里令牌文件的令牌。
 """
 
 
@@ -63,6 +60,10 @@ if str(REPO_ROOT) not in sys.path:
 # 不再把 HERE 插进 sys.path。本目录是包,目录内的模块一律相对导入。
 # 把 hub_ui 目录挂在 sys.path 上,会让这里的 conftest.py 有机会被别家
 # 的 `from conftest import ...` 捡走,正是这次要根除的坑。
+# 17990 宿主的令牌客户端照 bot_ops/adapter_util.py 的写法复用（bot_ops 与本目录同在 tests/acceptance 下）
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+from bot_ops.adapter_util import hub_test_client  # noqa: E402
 
 REAL_DSH_HOME = Path(os.path.expanduser("~")) / ".dsh-bot"   # 在 monkeypatch 之前定住
 GATEWAY_DIR = REPO_ROOT / "gateway"
@@ -101,16 +102,6 @@ def free_port():
     p = s.getsockname()[1]
     s.close()
     return p
-
-
-def write_bot_cfg(d, bot_id, **fields):
-    """在配置目录里写一份 <bot_id>.yml。值是标量，够本目录的验收用例用。"""
-    d = Path(d)
-    d.mkdir(parents=True, exist_ok=True)
-    text = "id: %s\n" % bot_id
-    for k, v in sorted(fields.items()):
-        text += "%s: %s\n" % (k, v)
-    (d / ("%s.yml" % bot_id)).write_text(text, encoding="utf-8")
 
 
 @pytest.fixture
@@ -165,8 +156,8 @@ def allow_private_base_url(monkeypatch):
     monkeypatch.setenv("HUB_ALLOW_PRIVATE_BASE_URL", "1")
 
 
-def _load_app():
-    # 朋友圈页（门户 /）要查朋友圈库。db 的库路径在导入期由 BOTLIFE_STATE_DB 定死，
+def _pin_botlife_db():
+    # 页面要查朋友圈库。db 的库路径在导入期由 BOTLIFE_STATE_DB 定死，
     # 不指到临时库时会落到仓库根的 state.db；CI 上那个文件不存在，sqlite 会建出
     # 一个空库，查 moments 表直接报 no such table。这里重载一次 db 让 DB_PATH
     # 跟上 sandbox 设好的环境变量，再 init() 把 schema 建出来（幂等）
@@ -175,85 +166,29 @@ def _load_app():
     assert Path(db.DB_PATH).resolve() != (REPO_ROOT / "state.db").resolve(), \
         "朋友圈库落到了仓库里的 state.db，BOTLIFE_STATE_DB 没生效"
     db.init()
-    mod = sys.modules.get("moments.web")
-    mod = importlib.reload(mod) if mod else importlib.import_module("moments.web")
-    for attr in ("app", "application"):
-        obj = getattr(mod, attr, None)
-        if obj is not None and hasattr(obj, "test_client"):
-            return obj
-    factory = getattr(mod, "create_app", None)
-    if callable(factory):
-        return factory()
-    raise AssertionError("moments.web 未导出可用的 Flask app")
 
 
 @pytest.fixture
 def make_client(sandbox, monkeypatch):
-    """(**env) -> client。每次调用按给定 env 重载门户（env 在导入期被读）。"""
+    """(**env) -> client。按给定 env 起一个 17990 适配服务（页面名单的宿主）的测试客户端。
+
+    客户端每个请求默认带对的令牌（令牌文件在 tmp，见 bot_ops/adapter_util.hub_test_client）。
+    """
     def _make(**env):
         for k, v in env.items():
             if v is None:
                 monkeypatch.delenv(k, raising=False)
             else:
                 monkeypatch.setenv(k, str(v))
-        app = _load_app()
-        app.config["TESTING"] = True
-        return app.test_client()
+        _pin_botlife_db()
+        return hub_test_client(sandbox["tmp"], monkeypatch)
     return _make
 
 
 @pytest.fixture
-def styles_env(tmp_path, monkeypatch):
-    """把 NovelAI 画风数据文件与示例图目录钉在 tmp，返回读写句柄。
-
-    为什么必须显式钉。moments.styles_routes 的 STYLES_PATH / SAMPLE_DIR 在 import 期
-    求值，sandbox 把 HOME 指到 tmp **之后**才首次 import 的场合它才落在 tmp；跑整个
-    tests/unit 加本目录时模块早被别处 import 过，实测它指向真实的
-    ~/.claude/skills/novelai-skill。不钉住，画风页用例会读真实数据、POST 会写真实
-    文件，后者绝对不允许。
-
-    直接改模块属性而不是重载模块。产品里 _load_styles / _save_styles / _style_bots
-    在运行时读模块级名字，setattr 立刻生效，也不必赌 moments.web 的重载顺序。
-    """
-    from moments import styles_routes as sr
-
-    root = tmp_path / "novelai-skill"
-    (root / "assets").mkdir(parents=True)
-    monkeypatch.setattr(sr, "STYLES_PATH", root / "assets" / "styles.json")
-    monkeypatch.setattr(sr, "DEFAULT_CONFIG_PATH", root / "assets" / "default_config.json")
-    monkeypatch.setattr(sr, "SAMPLE_DIR", tmp_path / "samples")
-    # 安全闸。钉不到 tmp 就立刻红，别等写完盘才发现
-    assert str(sr.STYLES_PATH).startswith(str(tmp_path)), "画风数据文件没钉在 tmp"
-
-    def write(data):
-        sr.STYLES_PATH.parent.mkdir(parents=True, exist_ok=True)
-        sr.STYLES_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=1),
-                                  encoding="utf-8")
-
-    def read():
-        return json.loads(sr.STYLES_PATH.read_text(encoding="utf-8"))
-
-    import types
-    return types.SimpleNamespace(root=root, path=sr.STYLES_PATH, write=write, read=read)
-
-
-@pytest.fixture
 def hub(make_client):
-    """默认客户端：门关闭（未设 HUB_ACCESS_PASSWORD）。"""
+    """默认客户端：17990 适配服务，带对的令牌。"""
     return make_client()
-
-
-@pytest.fixture
-def login():
-    """走表单登录（application/x-www-form-urlencoded）。"""
-    def _login(client, password=None, admin_password=None):
-        form = {}
-        if password is not None:
-            form["password"] = password
-        if admin_password is not None:
-            form["admin_password"] = admin_password
-        return client.post("/login", data=form, content_type="application/x-www-form-urlencoded")
-    return _login
 
 
 @pytest.fixture
@@ -265,24 +200,6 @@ def fake_tg():
         yield tg
     finally:
         tg.stop()
-
-
-@pytest.fixture
-def dispatcher():
-    """本机假 dispatcher。本目录造的 bot 配置一律显式写它监听的端口。
-
-    不写 dispatcher_port 时，投递的拉起那一跳会落到 bots_registry 的派生端口
-    （本机 17801 起就是生产 dispatcher 在听），测试的 POST /ensure_worker 会真
-    发到生产身上。写了端口，拉起只打到这个假件，端口选择本身也还能断言。
-    """
-    from .stub_gateway import StubGateway
-    s = StubGateway(key="dispatcher-no-auth")
-    s.on("/ensure_worker", 200, {"ok": True})
-    s.start()
-    try:
-        yield s
-    finally:
-        s.stop()
 
 
 @pytest.fixture

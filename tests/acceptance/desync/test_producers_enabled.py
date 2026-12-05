@@ -1,4 +1,4 @@
-"""需求⑤ r6（公开 voicecall/server.py、moments/web.py、moments/post.py）：
+"""需求⑤ r6（公开 voicecall/server.py、moments/post.py）：
 启用侧正向对照 + 停用侧反向（INTERFACE §10.4）。HTTP 用 _urlopen 属性注入记录，绝不外发；
 每个临时 yml 显式写随机非生产端口，断言请求 URL 端口 == yml dispatcher_port。
 """
@@ -50,7 +50,8 @@ def _vc(registry):
 
 
 def _mw(registry):
-    import moments.web as w
+    """_ensure_worker_alive 已从 moments/web.py 原样搬进 moments/post.py（签名与行为相同）。"""
+    import moments.post as w
     return importlib.reload(w)
 
 
@@ -81,8 +82,8 @@ def test_voicecall_ensure_worker_停用bot_urlopen零次(iso, registry):
     assert rec.urls == []
 
 
-# ---------- moments/web 启用侧 ----------
-def test_moments_web_ensure_worker_启用bot_POST一次_端口等于yml(iso, registry):
+# ---------- moments/post._ensure_worker_alive 启用侧 ----------
+def test_moments_post_ensure_worker_启用bot_POST一次_端口等于yml(iso, registry):
     d, port = cfg(iso, "bot3", True)
     w = _mw(registry)
     rec = _Rec()
@@ -91,7 +92,7 @@ def test_moments_web_ensure_worker_启用bot_POST一次_端口等于yml(iso, reg
     assert len(rec.urls) == 1 and f":{port}/" in rec.urls[0], rec.urls
 
 
-def test_moments_web_ensure_worker_停用bot_urlopen零次(iso, registry):
+def test_moments_post_ensure_worker_停用bot_urlopen零次(iso, registry):
     d, _ = cfg(iso, "bot3", False)
     w = _mw(registry)
     rec = _Rec()

@@ -64,6 +64,7 @@ import pytest
 from flask import Flask
 from flask.testing import FlaskClient
 
+from . import adapter_util as au
 from . import botops_util as u
 
 HERE = Path(__file__).resolve().parent
@@ -786,24 +787,16 @@ def botlife_db(sandbox, monkeypatch):
 
 @pytest.fixture
 def web_client(sandbox, monkeypatch, botlife_db):
-    """整站 Flask 客户端（moments.web）。
+    """页面名单的宿主：17990 适配服务（`moments.adapter_service.create_app()`）的测试客户端。
 
-    §11c/§12b 的 dsh-model 转发端点与 §13 的三个页面都在整站 app 上；
-    既有 client 只挂了 hub 蓝图，覆盖不到。模块级路径常量按导入期环境求值，
-    按读图口径重载一次（与 hub_ui 既有做法同款）。
+    §11c/§12b 的 dsh-model 转发端点与 §13 的三个页面都在页面名单里；既有 client 只挂了
+    hub 蓝图，覆盖不到。每个请求默认带对的令牌（令牌文件在 tmp，见 adapter_util.hub_test_client）。
+    HOME 与 BOTLIFE_STATE_DB 由 sandbox 钉在 tmp，这里再把 CLAUDE_TGBOT_HOME、HUB_ENV_FILE 钉住。
     """
     (sandbox.tmp / "tgbot-home").mkdir(exist_ok=True)
     monkeypatch.setenv("CLAUDE_TGBOT_HOME", str(sandbox.tmp / "tgbot-home"))
     monkeypatch.setenv("HUB_ENV_FILE", str(sandbox.tmp / "hub.env"))
-    mod = sys.modules.get("moments.web")
-    mod = importlib.reload(mod) if mod else importlib.import_module("moments.web")
-    for attr in ("app", "application"):
-        app = getattr(mod, attr, None)
-        if app is not None and hasattr(app, "test_client"):
-            app.config["TESTING"] = True
-            app.test_client_class = JobTrackingClient
-            return app.test_client()
-    raise AssertionError("moments.web 未导出可用的 Flask app")
+    return au.hub_test_client(sandbox.tmp, monkeypatch, client_class=JobTrackingClient)
 
 
 class StubGateway:

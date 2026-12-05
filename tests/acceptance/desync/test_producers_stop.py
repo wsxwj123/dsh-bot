@@ -1,4 +1,4 @@
-"""需求⑤（公开 voicecall/server.py、moments/web.py、moments/hub_addbot.py）：
+"""需求⑤（公开 voicecall/server.py、moments/post.py、moments/hub_addbot.py）：
 停用 bot 的生产者入口不 POST /ensure_worker、不写 inbox；set_enabled 幂等且不调 launchctl。
 
 2026-10-12 同步：`INTERFACE-新系统bot运维.md` 第 6 稿把开关收成「只对新系统的 bot 开放」，放行闸
@@ -65,7 +65,8 @@ def _vc(registry):
 
 
 def _mw(registry):
-    import moments.web as w
+    """_ensure_worker_alive 已从 moments/web.py 原样搬进 moments/post.py（签名与行为相同）。"""
+    import moments.post as w
     return importlib.reload(w)
 
 
@@ -94,15 +95,15 @@ def test_voicecall_中文bot名停用_不写文件(iso, registry, server):
     assert _vc(registry)._write_inbox("陈璐璐", "合成", "voice-") is False and _inbox(d) == []
 
 
-# ---------- moments/web ----------
-def test_moments_web_ensure_worker_停用bot_不POST_不写inbox_stderr一行(iso, registry, server, capsys):
+# ---------- moments/post._ensure_worker_alive ----------
+def test_moments_post_ensure_worker_停用bot_不POST_不写inbox_stderr一行(iso, registry, server, capsys):
     d = _cfg(iso, "bot3", False, server.server_port)
     assert _mw(registry)._ensure_worker_alive("bot3", "100", d) is None
     assert _Rec.hits == [] and _inbox(d) == []
     assert re.search(r"^\[\S+\] bot3 stopped, skip$", capsys.readouterr().err, re.M)
 
 
-def test_moments_web_ensure_worker_启用bot_有POST_正向对照(iso, registry, server):
+def test_moments_post_ensure_worker_启用bot_有POST_正向对照(iso, registry, server):
     d = _cfg(iso, "bot3", True, server.server_port)
     _mw(registry)._ensure_worker_alive("bot3", "100", d)
     assert any(p.rstrip("/").endswith("/ensure_worker") for p in _Rec.hits), _Rec.hits

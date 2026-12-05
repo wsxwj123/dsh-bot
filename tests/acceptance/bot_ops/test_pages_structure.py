@@ -45,15 +45,11 @@ def test_hub_bots_不含旧系统入口(web_client):
 
 # ============================================================ §13 hub_addbot
 
-def test_hub_addbot_页200_html且导航四项全在(web_client):
+def test_hub_addbot_页200_html(web_client):
+    """原「导航四项全在」那四句量的是 8765 导航条，17990 上导航由外层壳提供，已随 8765 下线拿掉。"""
     r = web_client.get(ADDBOT)
     assert r.status_code == 200, r.status_code
     assert r.headers["Content-Type"].startswith("text/html"), r.headers.get("Content-Type")
-    html = r.get_data(as_text=True)
-    assert 'href="/provider"' in html, "导航缺 href=\"/provider\""
-    assert "旧系统" in html, "导航缺「旧系统」"
-    assert 'href="/hub/dsh-model"' in html, "导航缺 href=\"/hub/dsh-model\""
-    assert "供应商与模型" in html, "导航缺「供应商与模型」"
 
 
 # ============================================================ §13 hub_dsh_model 既有锚点
@@ -79,12 +75,6 @@ def test_hub_dsh_model_思考字样在_档位名不初始渲染(web_client):
 
 
 # ============================================================ §13 三页共同
-
-@pytest.mark.parametrize("path", [BOTS, ADDBOT, DSHMODEL])
-def test_三页_高亮导航项恰好一次(web_client, path):
-    html = _page(web_client, path)
-    n = html.count('class="chip on"')
-    assert n == 1, "%s 里 class=\"chip on\" 应恰好一次，实得 %s 次" % (path, n)
 
 
 @pytest.mark.parametrize("path", [BOTS, ADDBOT, DSHMODEL])

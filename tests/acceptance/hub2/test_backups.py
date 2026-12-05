@@ -174,7 +174,8 @@ def test_回滚_id跨路径分段_404(api, global_yml):
     code, body = api.post("/hub/api/params/backups/../../outside.yml/restore",
                           {"version": u.version_of(global_yml)})
     assert code == 404, body
-    assert body.get("error") in ("backup_not_found", "not_found")
+    # 17990 的既有约定：错误体是 {"ok": false, "code": 码名, ...}（8765 的 {"error": ...} 形状不迁移）
+    assert body.get("ok") is False and body.get("code") in ("backup_not_found", "not_found"), body
 
 
 def test_回滚_备份内容不是合法yaml_400_bad_yaml且不写盘(api, global_yml, configs_dir):
