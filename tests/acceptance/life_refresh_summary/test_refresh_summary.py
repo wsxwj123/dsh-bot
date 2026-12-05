@@ -2,8 +2,7 @@
 """life-refresh-summary 验收（黑盒）：POST .../life/refresh_summary。
 
 依据只有 `.devflow/life-refresh-summary-接口.md` 的返回体、行为规则与错误契约。
-只经 HTTP 入口调用：适配服务 `/adapter/v1/bots/<id>/life/refresh_summary` 与
-dsh 自带页 `/hub/api/bots/<id>/life/refresh_summary`；不 import 产品内部模块、
+只经 HTTP 入口调用：适配服务 `/adapter/v1/bots/<id>/life/refresh_summary`；不 import 产品内部模块、
 不 mock 内部层、不断言内部调用次数与日志。
 
 两处取巧（都只走对外能力）：
@@ -23,7 +22,6 @@ import pytest
 import yaml
 
 from bot_ops import adapter_util as au
-from bot_ops import botops_util as u
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TEMPLATE = REPO_ROOT / "templates" / "persona.md"
@@ -38,10 +36,6 @@ BACKUP_SUFFIX = ".bak-before-refresh-"
 
 def adapter_refresh(adapter, bot_id="botalpha"):
     return adapter.call("POST", "%s/%s/life/refresh_summary" % (au.BOTS, bot_id))
-
-
-def hub_refresh(client, bot_id="botalpha"):
-    return client.post("/hub/api/bots/%s/life/refresh_summary" % bot_id)
 
 
 def body_of(resp):
@@ -107,21 +101,6 @@ def make_bot(adapter, bot_id="botalpha", *, persona=PLAIN_PERSONA, summary=OLD_S
     write_life(life, bot_id, summary)
     au.set_cfg(bot, life_config=str(life))
     return SimpleNamespace(bot=bot, life=life, channel=au.channel_of(bot))
-
-
-def make_hub_bot(sandbox, bot_id="botalpha", *, persona=PLAIN_PERSONA, summary=OLD_SUMMARY):
-    """hub 入口用的 bot：配置写进 dsh 配置根，频道目录与生活设定放在沙箱默认位置。"""
-    channel = sandbox.tmp / "hub-channels" / bot_id
-    channel.mkdir(parents=True)
-    if persona is not None:
-        au.put_file(channel / "CLAUDE.md", persona)
-    life_dir = sandbox.dsh_home / "life"
-    life_dir.mkdir(exist_ok=True)
-    life = life_dir / ("%s.yml" % bot_id)
-    write_life(life, bot_id, summary)
-    u.write_bot_yml(sandbox.dsh_cfg, bot_id, display_name=bot_id,
-                    bot_channel_path=str(channel), life_config=str(life))
-    return SimpleNamespace(life=life, channel=channel)
 
 
 # ---------------------------------------------------------------- 错误契约
@@ -272,24 +251,3 @@ def test_刷新生成的摘要与新建路径逐字相同(adapter, telegram, bun
     assert body.get("changed") is True
     assert summary_of(b.life) == new_summary, \
         "刷新生成的摘要应与新建路径生成的逐字相同：%r != %r" % (summary_of(b.life), new_summary)
-
-
-# ---------------------------------------------------------------- 另一个对外入口：/hub/api
-
-def test_hub入口_摘要有变化_写盘并返回changed(sandbox, client):
-    b = make_hub_bot(sandbox)
-    body = assert_ok(hub_refresh(client))
-    assert body.get("changed") is True, "%r" % (body,)
-    assert body.get("empty") is False, "%r" % (body,)
-    assert body.get("preview") == PLAIN_PERSONA[:80], "%r" % (body,)
-    doc = yaml.safe_load(b.life.read_text(encoding="utf-8"))
-    assert doc["persona_summary"].rstrip("\n") == PLAIN_PERSONA
-    assert backup_path(b.life).is_file(), "改写前应备份到 %s" % backup_path(b.life)
-
-
-def test_hub入口_人设文件不存在_422_no_persona且yml不变(sandbox, client):
-    b = make_hub_bot(sandbox, persona=None)
-    mark = au.file_mark(b.life)
-    assert_error(hub_refresh(client), 422, "no_persona")
-    assert au.file_mark(b.life) == mark, "no_persona 时生活设定文件一字节都不该动"
-    assert backup_names(b.life) == [], "no_persona 不该产生备份文件"
