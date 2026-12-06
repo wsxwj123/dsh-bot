@@ -468,7 +468,8 @@ describe('约定', () => {
       const lateNow = Math.floor((Date.now() - due) / 60_000)
       expect(Number.isInteger(fire.late_min), `late_min 应为整数：${JSON.stringify(fire)}`).toBe(true)
       expect(fire.late_min).toBeGreaterThanOrEqual(Math.max(1, lateNow - 1))
-      expect(fire.late_min).toBeLessThanOrEqual(lateNow)
+      // 网关按四舍五入记分钟（commit/service.ts），触发时刻不晚于此刻，所以上限取此刻的四舍五入值
+      expect(fire.late_min).toBeLessThanOrEqual(Math.round((Date.now() - due) / 60_000))
       const p = await poll(() => duePrompts(c.b)[0], 10_000)
       expect(p ?? null, '恢复后模型应收到到期提醒').not.toBeNull()
       expect(p!.text).toContain('提醒对方喝水')
