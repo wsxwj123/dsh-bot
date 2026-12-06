@@ -43,6 +43,7 @@ import os
 import re
 import shutil
 import socket
+import socketserver
 import stat
 import sys
 import threading
@@ -56,6 +57,7 @@ from urllib.parse import unquote
 import yaml
 from flask import Flask, Response, current_app, jsonify, request
 from werkzeug.exceptions import HTTPException, InternalServerError, RequestEntityTooLarge
+from werkzeug.serving import ThreadedWSGIServer
 
 import gateway_client
 from moments import bot_launchd, bots_client, config_sources, hub_addbot, hub_routes, life_settings, redact
@@ -3726,6 +3728,20 @@ def listen_address():
     return host, int(raw), None
 
 
+class _LoopbackServer(ThreadedWSGIServer):
+    """绑定端口时不反查主机名的多线程服务器（Flask ``app.run`` 默认用的就是 ThreadedWSGIServer）。
+
+    标准库 ``HTTPServer.server_bind`` 绑定后会调 ``socket.getfqdn(host)`` 反查监听地址的主机名，
+    werkzeug 原样沿用。反向解析不应答的机器上（GitHub 托管的 macOS 检查机对 127.0.0.1 约 35 秒）
+    这一步卡到解析超时才开始监听。反查结果只存进 ``server_name``，werkzeug 与本服务都不读它，
+    这里直接记成监听地址。
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
     host, port, why = listen_address()
     if why:
@@ -3743,7 +3759,7 @@ def main():
         _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         _log.addHandler(_handler)
         _log.setLevel(logging.INFO)
-    create_app().run(host=host, port=port, debug=False, load_dotenv=False)
+    _LoopbackServer(host, port, create_app()).serve_forever()
     return 0
 
 
